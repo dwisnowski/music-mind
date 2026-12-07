@@ -20,6 +20,15 @@ export interface WriteNoteClickInfo {
   ctrlKey: boolean;
 }
 
+export type ScoreAnchorRect = {
+  top: number;
+  left: number;
+  bottom: number;
+  right: number;
+  width: number;
+  height: number;
+};
+
 interface ScoreViewProps {
   xml: string | null;
   events: ScoreEvent[];
@@ -30,6 +39,8 @@ interface ScoreViewProps {
   onSeekListen?: (eventIndex: number) => void;
   onSeekPractice?: (eventIndex: number) => void;
   onReady?: (osmd: OpenSheetMusicDisplay) => void;
+  /** Viewport rect of the practice cursor / highlighted notes (for stuck-hint placement). */
+  onPracticeAnchorChange?: (rect: ScoreAnchorRect | null) => void;
   /**
    * Write-mode note selection. When set, idle clicks select notes instead of
    * seeking practice. Shift/Ctrl/Cmd modifiers are reported to the handler.
@@ -63,6 +74,7 @@ export function ScoreView({
   onSeekListen,
   onSeekPractice,
   onReady,
+  onPracticeAnchorChange,
   writeSelection,
 }: ScoreViewProps) {
   const containerRef = useRef<HTMLDivElement>(null);
@@ -77,12 +89,14 @@ export function ScoreView({
   const onSeekListenRef = useRef(onSeekListen);
   const onSeekPracticeRef = useRef(onSeekPractice);
   const writeSelectionRef = useRef(writeSelection);
+  const onPracticeAnchorChangeRef = useRef(onPracticeAnchorChange);
 
   eventsRef.current = events;
   transportRef.current = listenTransport;
   onSeekListenRef.current = onSeekListen;
   onSeekPracticeRef.current = onSeekPractice;
   writeSelectionRef.current = writeSelection;
+  onPracticeAnchorChangeRef.current = onPracticeAnchorChange;
 
   useEffect(() => {
     if (!containerRef.current || !xml) return;
@@ -188,12 +202,16 @@ export function ScoreView({
   useEffect(() => {
     const osmd = osmdRef.current;
     const practice = osmd?.cursors?.[0];
-    if (!osmd || !practice || !feedback) return;
+    if (!osmd || !practice || !feedback) {
+      onPracticeAnchorChangeRef.current?.(null);
+      return;
+    }
 
     if (feedback.done) {
       practice.hide();
       clearHighlights(practiceHighlights);
       practiceLast.current = -1;
+      onPracticeAnchorChangeRef.current?.(null);
       return;
     }
 
@@ -203,6 +221,21 @@ export function ScoreView({
       clearHighlights(practiceHighlights);
       highlightCursorNotes(practice, PRACTICE_CURSOR, practiceHighlights);
     }
+
+    const publishAnchor = () => {
+      onPracticeAnchorChangeRef.current?.(
+        measurePracticeAnchor(practice, practiceHighlights.current),
+      );
+    };
+    // Layout may settle a frame after OSMD cursor move.
+    const raf = requestAnimationFrame(publishAnchor);
+    window.addEventListener("resize", publishAnchor);
+    window.addEventListener("scroll", publishAnchor, true);
+    return () => {
+      cancelAnimationFrame(raf);
+      window.removeEventListener("resize", publishAnchor);
+      window.removeEventListener("scroll", publishAnchor, true);
+    };
   }, [feedback]);
 
   // Listen cursor
@@ -299,6 +332,54 @@ function scrollCursorIntoView(cursor: Cursor) {
   if (el instanceof HTMLElement) {
     el.scrollIntoView({ block: "center", behavior: "smooth" });
   }
+}
+
+function measurePracticeAnchor(
+  cursor: Cursor,
+  highlights: HighlightedEl[],
+): ScoreAnchorRect | null {
+  let top = Infinity;
+  let left = Infinity;
+  let bottom = -Infinity;
+  let right = -Infinity;
+
+  const include = (rect: DOMRect) => {
+    if (rect.width <= 0 && rect.height <= 0) return;
+    top = Math.min(top, rect.top);
+    left = Math.min(left, rect.left);
+    bottom = Math.max(bottom, rect.bottom);
+    right = Math.max(right, rect.right);
+  };
+
+  const cursorEl = cursor.cursorElement;
+  if (cursorEl instanceof Element) {
+    include(cursorEl.getBoundingClientRect());
+  }
+
+  for (const item of highlights) {
+    include(item.el.getBoundingClientRect());
+  }
+
+  // Fallback: SVG groups under the OSMD cursor notes.
+  if (!Number.isFinite(top)) {
+    const notes = cursor.GNotesUnderCursor?.() ?? [];
+    for (const note of notes) {
+      const group = (
+        note as { getSVGGElement?: () => SVGGElement | null }
+      ).getSVGGElement?.();
+      if (group) include(group.getBoundingClientRect());
+    }
+  }
+
+  if (!Number.isFinite(top) || !Number.isFinite(left)) return null;
+  return {
+    top,
+    left,
+    bottom,
+    right,
+    width: right - left,
+    height: bottom - top,
+  };
 }
 
 type NoteHit = {

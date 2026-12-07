@@ -27,7 +27,7 @@ import { FeedbackEngine, type FeedbackState } from "./practice/feedbackEngine";
 import { ScorePlayer } from "./audio/scorePlayer";
 import { PianoClickSynth } from "./audio/pianoClickSynth";
 import { WilliamsLights, loadLightProfile, type LightProfile } from "./lights/williamsLights";
-import { ScoreView, type ListenTransport } from "./ui/ScoreView";
+import { ScoreView, type ListenTransport, type ScoreAnchorRect } from "./ui/ScoreView";
 import { PianoKeyboard, type KeyVisualState } from "./ui/PianoKeyboard";
 import { StuckHintPopover } from "./ui/StuckHintPopover";
 import { ConnectPanel } from "./ui/ConnectPanel";
@@ -193,6 +193,7 @@ export default function App() {
   const [soundEnabled, setSoundEnabled] = useState(loadSoundEnabled);
   const [listenMidiSound, setListenMidiSound] = useState(loadListenMidiSound);
   const [stuckHintActive, setStuckHintActive] = useState(false);
+  const [practiceAnchorRect, setPracticeAnchorRect] = useState<ScoreAnchorRect | null>(null);
   const [pianoControlsHelpOpen, setPianoControlsHelpOpen] = useState(false);
   const [dockSpacerPx, setDockSpacerPx] = useState(0);
   const [loadingSampleId, setLoadingSampleId] = useState<string | null>(null);
@@ -1660,7 +1661,10 @@ export default function App() {
               </button>
             </div>
             {stuckHintActive && feedback && !feedback.done && !listenActive ? (
-              <StuckHintPopover expectedByStaff={feedback.expectedByStaff} />
+              <StuckHintPopover
+                expectedByStaff={feedback.expectedByStaff}
+                anchorRect={practiceAnchorRect}
+              />
             ) : null}
             <ScoreView
               xml={score.xml}
@@ -1670,6 +1674,7 @@ export default function App() {
               listenTransport={listenTransport}
               onSeekListen={onSeekListen}
               onSeekPractice={onSeekPractice}
+              onPracticeAnchorChange={setPracticeAnchorRect}
             />
           </div>
         ) : (

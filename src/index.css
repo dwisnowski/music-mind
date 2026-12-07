@@ -430,8 +430,6 @@ button.linkish {
 
 .stuck-hint-popover {
   position: fixed;
-  top: 9.25rem;
-  right: max(1rem, env(safe-area-inset-right));
   z-index: 16;
   display: grid;
   grid-template-columns: 1fr 1fr;
