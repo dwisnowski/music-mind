@@ -17,7 +17,7 @@ import {
 import { buildFallingLightsPattern } from "./patterns";
 import type { ScorePatternNote } from "./scorePattern";
 
-export type FallingLightsPhase = "idle" | "countdown" | "playing" | "finished";
+export type FallingLightsPhase = "idle" | "countdown" | "playing" | "paused" | "finished";
 export type FallingLightsContentMode = "generated" | "score";
 
 export interface FallingTarget {
@@ -51,6 +51,10 @@ export interface FallingLightsSnapshot {
   homeKeys: { left: number; right: number };
   midiMin: number;
   midiMax: number;
+  /**
+   * Wall-clock time for rendering. While paused, frozen at pause start so bars stay put.
+   */
+  renderNow: number;
 }
 
 export interface FallingLightsStartOptions {
@@ -62,6 +66,7 @@ export interface FallingLightsStartOptions {
 }
 
 type Listener = (snap: FallingLightsSnapshot) => void;
+type ActivePhase = "countdown" | "playing";
 
 export class FallingLightsEngine {
   private clock = new GameClock();
@@ -77,6 +82,9 @@ export class FallingLightsEngine {
   private finishedScheduled = false;
   private midiMin = FALLING_LEFT_MIDI;
   private midiMax = FALLING_RIGHT_MIDI;
+  private pausedFrom: ActivePhase | null = null;
+  private pausedAtPerf = 0;
+  private finishTimer = 0;
 
   subscribe(listener: Listener): () => void {
     this.listeners.add(listener);
@@ -88,8 +96,12 @@ export class FallingLightsEngine {
     const msPerBeat = 60_000 / this.bpm;
     const fallDurationMs = FALL_BEATS * msPerBeat;
     let countInBeat = 0;
-    if (this.phase === "countdown" && this.clock.isRunning()) {
-      const elapsed = this.clock.elapsed(nowPerf);
+    const clockNow = this.phase === "paused" ? this.pausedAtPerf : nowPerf;
+    const inCountdown =
+      this.phase === "countdown" ||
+      (this.phase === "paused" && this.pausedFrom === "countdown");
+    if (inCountdown && this.clock.isRunning()) {
+      const elapsed = this.clock.elapsed(clockNow);
       countInBeat = Math.min(COUNT_IN_BEATS, Math.floor(elapsed / msPerBeat) + 1);
     }
     return {
@@ -107,16 +119,20 @@ export class FallingLightsEngine {
       homeKeys: { left: FALLING_LEFT_MIDI, right: FALLING_RIGHT_MIDI },
       midiMin: this.midiMin,
       midiMax: this.midiMax,
+      renderNow: this.phase === "paused" ? this.pausedAtPerf : nowPerf,
     };
   }
 
   start(bpm = DEFAULT_BPM, opts?: FallingLightsStartOptions): void {
+    this.clearFinishTimer();
     this.stopLoop();
     this.bpm = Math.min(200, Math.max(10, bpm));
     const msPerBeat = 60_000 / this.bpm;
     const now = performance.now();
     this.clock.start(now);
     this.phase = "countdown";
+    this.pausedFrom = null;
+    this.pausedAtPerf = 0;
     this.score = emptySessionScore();
     this.lastFlash = null;
     this.finishedScheduled = false;
@@ -161,14 +177,50 @@ export class FallingLightsEngine {
   }
 
   stop(): void {
+    this.clearFinishTimer();
     this.stopLoop();
     this.clock.stop();
     this.phase = "idle";
+    this.pausedFrom = null;
+    this.pausedAtPerf = 0;
     this.targets = [];
     this.score = emptySessionScore();
     this.lastFlash = null;
     this.finishedScheduled = false;
     this.emit();
+  }
+
+  pause(): void {
+    if (this.phase !== "countdown" && this.phase !== "playing") return;
+    this.pausedFrom = this.phase;
+    this.pausedAtPerf = performance.now();
+    this.phase = "paused";
+    this.stopLoop();
+    this.emit(this.pausedAtPerf);
+  }
+
+  resume(): void {
+    if (this.phase !== "paused" || !this.pausedFrom) return;
+    const now = performance.now();
+    const dt = now - this.pausedAtPerf;
+    for (const t of this.targets) {
+      t.hitTimePerf += dt;
+      if (t.judgedAtPerf != null) t.judgedAtPerf += dt;
+    }
+    if (this.lastFlash) {
+      this.lastFlash = { ...this.lastFlash, atPerf: this.lastFlash.atPerf + dt };
+    }
+    this.clock.shiftStart(dt);
+    this.phase = this.pausedFrom;
+    this.pausedFrom = null;
+    this.pausedAtPerf = 0;
+    this.emit(now);
+    this.loop();
+  }
+
+  togglePause(): void {
+    if (this.phase === "paused") this.resume();
+    else this.pause();
   }
 
   /** MIDI or on-screen note-on. `midiTimestamp` optional (DOMHighRes from Web MIDI). */
@@ -243,9 +295,13 @@ export class FallingLightsEngine {
     if (!this.targets.every((t) => t.judged)) return;
     this.finishedScheduled = true;
     // Brief pause so the last flash is visible
-    window.setTimeout(() => {
-      if (this.phase !== "playing") return;
+    this.finishTimer = window.setTimeout(() => {
+      this.finishTimer = 0;
+      if (this.phase !== "playing" && this.phase !== "paused") return;
+      // If paused when the timer fires, finish after resume would be wrong — finish now.
       this.phase = "finished";
+      this.pausedFrom = null;
+      this.pausedAtPerf = 0;
       this.clock.stop();
       this.stopLoop();
       this.emit(nowPerf);
@@ -281,6 +337,13 @@ export class FallingLightsEngine {
     if (this.raf) {
       cancelAnimationFrame(this.raf);
       this.raf = 0;
+    }
+  }
+
+  private clearFinishTimer(): void {
+    if (this.finishTimer) {
+      window.clearTimeout(this.finishTimer);
+      this.finishTimer = 0;
     }
   }
 

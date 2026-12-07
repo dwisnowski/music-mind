@@ -45,4 +45,9 @@ export class GameClock {
   startedAt(): number {
     return this.startedAtPerf;
   }
+
+  /** Shift the start anchor forward (e.g. after an unpause) so elapsed stays continuous. */
+  shiftStart(deltaMs: number): void {
+    this.startedAtPerf += deltaMs;
+  }
 }

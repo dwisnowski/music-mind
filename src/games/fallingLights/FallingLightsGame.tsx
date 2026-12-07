@@ -123,10 +123,14 @@ export function FallingLightsGame({
       layoutRef.current = layout;
 
       const pxPerBeat = (judgeY - spawnY) / FALL_BEATS;
-      const now = performance.now();
+      const now = s.renderNow;
 
-      // Spawn particles when a new flash arrives
-      if (s.lastFlash && s.lastFlash.atPerf !== lastFlashAtRef.current) {
+      // Spawn particles when a new flash arrives (skip while paused so they don't pile up)
+      if (
+        s.phase !== "paused" &&
+        s.lastFlash &&
+        s.lastFlash.atPerf !== lastFlashAtRef.current
+      ) {
         lastFlashAtRef.current = s.lastFlash.atPerf;
         spawnParticles(particlesRef.current, s, layout, judgeY);
       }
@@ -155,7 +159,12 @@ export function FallingLightsGame({
         return a.midi - b.midi;
       });
 
-      if (s.phase === "countdown" || s.phase === "playing" || s.phase === "finished") {
+      if (
+        s.phase === "countdown" ||
+        s.phase === "playing" ||
+        s.phase === "paused" ||
+        s.phase === "finished"
+      ) {
         for (const t of sorted) {
           drawBar(ctx, t, s, now, layout, spawnY, judgeY, pxPerBeat);
         }
@@ -163,7 +172,9 @@ export function FallingLightsGame({
 
       drawKeyboard(ctx, layout, judgeY, cssH, lit, s, now);
       drawJudgmentLine(ctx, cssW, judgeY);
-      updateAndDrawParticles(ctx, particlesRef.current, now);
+      if (s.phase !== "paused") {
+        updateAndDrawParticles(ctx, particlesRef.current, now);
+      }
       drawGradeText(ctx, s, now, layout, judgeY);
 
       raf = requestAnimationFrame(draw);
@@ -194,18 +205,6 @@ export function FallingLightsGame({
 
   useEffect(() => {
     if (!fullscreen) return;
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") {
-        e.preventDefault();
-        setFullscreen(false);
-      }
-    };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [fullscreen]);
-
-  useEffect(() => {
-    if (!fullscreen) return;
     const prev = document.body.style.overflow;
     document.body.style.overflow = "hidden";
     return () => {
@@ -213,9 +212,33 @@ export function FallingLightsGame({
     };
   }, [fullscreen]);
 
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      const tag = (e.target as HTMLElement | null)?.tagName;
+      if (tag === "INPUT" || tag === "SELECT" || tag === "TEXTAREA") return;
+
+      if (e.key === "Escape" && fullscreen) {
+        e.preventDefault();
+        setFullscreen(false);
+        return;
+      }
+      if (e.key === " " || e.code === "Space") {
+        const phase = snapRef.current.phase;
+        if (phase === "countdown" || phase === "playing" || phase === "paused") {
+          e.preventDefault();
+          engine.togglePause();
+        }
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [engine, fullscreen]);
+
   const leftName = useMemo(() => midiToName(snap.homeKeys.left), [snap.homeKeys.left]);
   const rightName = useMemo(() => midiToName(snap.homeKeys.right), [snap.homeKeys.right]);
-  const active = snap.phase === "countdown" || snap.phase === "playing";
+  const active =
+    snap.phase === "countdown" || snap.phase === "playing" || snap.phase === "paused";
+  const paused = snap.phase === "paused";
   const acc = accuracyPercent(snap.score);
   const displayTitle = scoreDriven
     ? (scorePattern?.title ?? score?.title ?? "Score")
@@ -276,6 +299,27 @@ export function FallingLightsGame({
     </div>
   );
 
+  const runControls =
+    snap.phase === "idle" || snap.phase === "finished" ? (
+      <button type="button" className="btn primary" onClick={onStart}>
+        {snap.phase === "finished" ? "Play again" : "Start"}
+      </button>
+    ) : (
+      <>
+        <button
+          type="button"
+          className="btn"
+          onClick={() => engine.togglePause()}
+          title={paused ? "Resume (Space)" : "Pause (Space)"}
+        >
+          {paused ? "Resume" : "Pause"}
+        </button>
+        <button type="button" className="btn" onClick={() => engine.stop()}>
+          Stop
+        </button>
+      </>
+    );
+
   return (
     <div className={`falling-lights${fullscreen ? " falling-lights-fullscreen" : ""}`}>
       {fullscreen ? (
@@ -309,15 +353,7 @@ export function FallingLightsGame({
           <div className="falling-lights-actions">
             {bpmField}
             {speedToggle}
-            {snap.phase === "idle" || snap.phase === "finished" ? (
-              <button type="button" className="btn primary" onClick={onStart}>
-                {snap.phase === "finished" ? "Play again" : "Start"}
-              </button>
-            ) : (
-              <button type="button" className="btn" onClick={() => engine.stop()}>
-                Stop
-              </button>
-            )}
+            {runControls}
             <button
               type="button"
               className="btn"
@@ -335,15 +371,7 @@ export function FallingLightsGame({
         <div className="falling-lights-fs-actions" aria-label="Full screen controls">
           {bpmField}
           {speedToggle}
-          {snap.phase === "idle" || snap.phase === "finished" ? (
-            <button type="button" className="btn primary" onClick={onStart}>
-              {snap.phase === "finished" ? "Play again" : "Start"}
-            </button>
-          ) : (
-            <button type="button" className="btn" onClick={() => engine.stop()}>
-              Stop
-            </button>
-          )}
+          {runControls}
         </div>
       )}
 
@@ -352,6 +380,11 @@ export function FallingLightsGame({
         {snap.phase === "countdown" ? (
           <div className="falling-lights-overlay count" aria-live="polite">
             {snap.countInBeat}
+          </div>
+        ) : null}
+        {paused ? (
+          <div className="falling-lights-overlay idle" aria-live="polite">
+            <p>Paused — press Resume or Space to continue.</p>
           </div>
         ) : null}
         {snap.phase === "idle" ? (
