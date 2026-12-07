@@ -24,6 +24,15 @@ export function LibraryPage({
 }: LibraryPageProps) {
   return (
     <div className="library-page">
+      <label className="btn primary file-btn large library-load-float">
+        Load score
+        <input
+          type="file"
+          accept=".musicxml,.xml,.mxl,application/vnd.recordare.musicxml+xml,application/xml,text/xml"
+          hidden
+          onChange={(e) => onLoadFile(e.target.files?.[0] ?? null)}
+        />
+      </label>
       <div className="library-intro">
         <h2>Load sheet music to practice</h2>
         <p>
@@ -44,17 +53,6 @@ export function LibraryPage({
           </button>
           .
         </p>
-        <div className="panel-row wrap library-actions">
-          <label className="btn primary file-btn large">
-            Load score
-            <input
-              type="file"
-              accept=".musicxml,.xml,.mxl,application/vnd.recordare.musicxml+xml,application/xml,text/xml"
-              hidden
-              onChange={(e) => onLoadFile(e.target.files?.[0] ?? null)}
-            />
-          </label>
-        </div>
       </div>
       <LibraryBrowser
         onSelect={onLoadSample}

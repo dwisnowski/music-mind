@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useState, type CSSProperties } from "react";
 import { fetchArabesqueLibrary } from "../score/arabesqueLibrary";
 import { HOLIDAY_SCORES } from "../score/holidayLibrary";
 import { fetchMuseTrainerLibrary } from "../score/museTrainerLibrary";
@@ -25,6 +25,59 @@ interface RemoteScore extends SampleScore {
 
 const QUICK_START_KEY = "music-mind:quick-start-open";
 const HOLIDAY_KEY = "music-mind:holiday-open";
+
+type HolidayBulbHue = "berry" | "gold" | "pine";
+
+/** Perimeter bulbs: edge + percent along that edge + chase phase (0–2) + hue. */
+const HOLIDAY_BULBS: ReadonlyArray<{
+  edge: "top" | "right" | "bottom" | "left";
+  along: number;
+  phase: 0 | 1 | 2;
+  hue: HolidayBulbHue;
+}> = [
+  { edge: "top", along: 8, phase: 0, hue: "berry" },
+  { edge: "top", along: 20, phase: 1, hue: "gold" },
+  { edge: "top", along: 32, phase: 2, hue: "pine" },
+  { edge: "top", along: 44, phase: 0, hue: "berry" },
+  { edge: "top", along: 56, phase: 1, hue: "gold" },
+  { edge: "top", along: 68, phase: 2, hue: "pine" },
+  { edge: "top", along: 80, phase: 0, hue: "berry" },
+  { edge: "top", along: 92, phase: 1, hue: "gold" },
+  { edge: "right", along: 12, phase: 2, hue: "pine" },
+  { edge: "right", along: 28, phase: 0, hue: "gold" },
+  { edge: "right", along: 44, phase: 1, hue: "berry" },
+  { edge: "right", along: 60, phase: 2, hue: "pine" },
+  { edge: "right", along: 76, phase: 0, hue: "gold" },
+  { edge: "right", along: 90, phase: 1, hue: "berry" },
+  { edge: "bottom", along: 92, phase: 2, hue: "pine" },
+  { edge: "bottom", along: 80, phase: 0, hue: "gold" },
+  { edge: "bottom", along: 68, phase: 1, hue: "berry" },
+  { edge: "bottom", along: 56, phase: 2, hue: "pine" },
+  { edge: "bottom", along: 44, phase: 0, hue: "gold" },
+  { edge: "bottom", along: 32, phase: 1, hue: "berry" },
+  { edge: "bottom", along: 20, phase: 2, hue: "pine" },
+  { edge: "bottom", along: 8, phase: 0, hue: "gold" },
+  { edge: "left", along: 90, phase: 1, hue: "pine" },
+  { edge: "left", along: 76, phase: 2, hue: "berry" },
+  { edge: "left", along: 60, phase: 0, hue: "gold" },
+  { edge: "left", along: 44, phase: 1, hue: "pine" },
+  { edge: "left", along: 28, phase: 2, hue: "berry" },
+  { edge: "left", along: 12, phase: 0, hue: "gold" },
+];
+
+function holidayBulbStyle(bulb: (typeof HOLIDAY_BULBS)[number]): CSSProperties {
+  const inset = "0.4rem";
+  if (bulb.edge === "top") {
+    return { top: inset, left: `${bulb.along}%` };
+  }
+  if (bulb.edge === "bottom") {
+    return { bottom: inset, left: `${bulb.along}%` };
+  }
+  if (bulb.edge === "left") {
+    return { left: inset, top: `${bulb.along}%` };
+  }
+  return { right: inset, top: `${bulb.along}%` };
+}
 
 function readDisclosureOpen(key: string, defaultOpen: boolean): boolean {
   try {
@@ -238,77 +291,73 @@ export function LibraryBrowser({
           Quick start
         </button>
         {quickStartOpen ? (
-          <ul id="library-quick-start" className="sample-list library-quick-list">
-            {SAMPLE_SCORES.map((sample) => (
-              <li key={sample.id}>
-                <button
-                  type="button"
-                  className="btn large"
-                  disabled={loadingId === sample.id}
-                  onClick={() => onSelect(sample)}
-                >
-                  <span className="sample-title">{sample.title}</span>
-                  <span className="sample-composer">{sample.composer}</span>
-                </button>
-              </li>
-            ))}
-          </ul>
+          <div id="library-quick-start">
+            <ScoreGrid
+              scores={SAMPLE_SCORES}
+              loadingId={loadingId}
+              onSelect={onSelect}
+              subtitle={(sample) => sample.composer}
+            />
+          </div>
         ) : null}
       </div>
 
-      <div className="library-section">
+      <div className="library-section library-holiday">
         <button
           type="button"
-          className="library-disclosure library-heading"
+          className="library-disclosure library-heading library-holiday-heading"
           aria-expanded={holidayOpen}
           aria-controls="library-holiday"
           onClick={toggleHoliday}
         >
+          <span aria-hidden="true">🎄</span>
           Holiday
+          <span aria-hidden="true">🎄</span>
         </button>
         {holidayOpen ? (
-          <>
-            <p className="library-credit">
-              Curated Christmas and holiday MusicXML from{" "}
-              <a
-                href="https://musetrainer.github.io/library/"
-                target="_blank"
-                rel="noreferrer"
-              >
-                MuseTrainer
-              </a>{" "}
-              and{" "}
-              <a
-                href="https://github.com/PracticalEngineering/Easy-Piano-Note-System"
-                target="_blank"
-                rel="noreferrer"
-              >
-                Easy-Piano-Note-System
-              </a>{" "}
-              (public domain / CPDL editions; some carols are choral settings).
-            </p>
-            {filteredHoliday.length === 0 ? (
-              emptyQuery
-            ) : (
-              <ul id="library-holiday" className="sample-list library-quick-list">
-                {filteredHoliday.map((sample) => (
-                  <li key={sample.id}>
-                    <button
-                      type="button"
-                      className="btn large"
-                      disabled={loadingId === sample.id}
-                      onClick={() => onSelect(sample)}
-                    >
-                      <span className="sample-title">{sample.title}</span>
-                      <span className="sample-composer">
-                        {loadingId === sample.id ? "Loading…" : sample.composer}
-                      </span>
-                    </button>
-                  </li>
-                ))}
-              </ul>
-            )}
-          </>
+          <div id="library-holiday" className="library-holiday-frame">
+            <div className="library-holiday-garland" aria-hidden="true">
+              <span className="library-holiday-wire" />
+              {HOLIDAY_BULBS.map((bulb, index) => (
+                <span
+                  key={`${bulb.edge}-${bulb.along}-${index}`}
+                  className={`library-holiday-bulb library-holiday-bulb-${bulb.hue} library-holiday-bulb-phase-${bulb.phase}`}
+                  style={holidayBulbStyle(bulb)}
+                />
+              ))}
+            </div>
+            <div className="library-holiday-inner">
+              <p className="library-credit">
+                Curated Christmas and holiday MusicXML from{" "}
+                <a
+                  href="https://musetrainer.github.io/library/"
+                  target="_blank"
+                  rel="noreferrer"
+                >
+                  MuseTrainer
+                </a>{" "}
+                and{" "}
+                <a
+                  href="https://github.com/PracticalEngineering/Easy-Piano-Note-System"
+                  target="_blank"
+                  rel="noreferrer"
+                >
+                  Easy-Piano-Note-System
+                </a>{" "}
+                (public domain / CPDL editions; some carols are choral settings).
+              </p>
+              {filteredHoliday.length === 0 ? (
+                emptyQuery
+              ) : (
+                <ScoreGrid
+                  scores={filteredHoliday}
+                  loadingId={loadingId}
+                  onSelect={onSelect}
+                  subtitle={(sample) => sample.composer}
+                />
+              )}
+            </div>
+          </div>
         ) : null}
       </div>
 
