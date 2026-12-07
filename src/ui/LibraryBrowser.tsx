@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import { fetchArabesqueLibrary } from "../score/arabesqueLibrary";
+import { HOLIDAY_SCORES } from "../score/holidayLibrary";
 import { fetchMuseTrainerLibrary } from "../score/museTrainerLibrary";
 import { PRIVATE_SAMPLE_SCORES } from "../score/privateSamples";
 import { useRecentScores, type RecentScore } from "../score/recentScores";
@@ -23,12 +24,23 @@ interface RemoteScore extends SampleScore {
 }
 
 const QUICK_START_KEY = "music-mind:quick-start-open";
+const HOLIDAY_KEY = "music-mind:holiday-open";
 
-function readQuickStartOpen(): boolean {
+function readDisclosureOpen(key: string, defaultOpen: boolean): boolean {
   try {
-    return localStorage.getItem(QUICK_START_KEY) !== "0";
+    const raw = localStorage.getItem(key);
+    if (raw === null) return defaultOpen;
+    return raw !== "0";
   } catch {
-    return true;
+    return defaultOpen;
+  }
+}
+
+function writeDisclosureOpen(key: string, open: boolean): void {
+  try {
+    localStorage.setItem(key, open ? "1" : "0");
+  } catch {
+    /* private mode */
   }
 }
 
@@ -111,7 +123,12 @@ export function LibraryBrowser({
   const [catalog, setCatalog] = useState<CatalogView>("remote");
   const [source, setSource] = useState<SourceFilter>("all");
   const [sort, setSort] = useState<SortKey>("title-asc");
-  const [quickStartOpen, setQuickStartOpen] = useState(readQuickStartOpen);
+  const [quickStartOpen, setQuickStartOpen] = useState(() =>
+    readDisclosureOpen(QUICK_START_KEY, true),
+  );
+  const [holidayOpen, setHolidayOpen] = useState(() =>
+    readDisclosureOpen(HOLIDAY_KEY, true),
+  );
   const recent = useRecentScores();
 
   useEffect(() => {
@@ -173,6 +190,10 @@ export function LibraryBrowser({
     return sortScores(matched, sort, (score: RecentScore) => score.playedAt);
   }, [recent, q, sort]);
 
+  const filteredHoliday = useMemo(() => {
+    return HOLIDAY_SCORES.filter((score) => matchesQuery(score, q));
+  }, [q]);
+
   const loading = !museTrainer && !arabesque && !museTrainerError && !arabesqueError;
   const statusErrors = [museTrainerError, arabesqueError].filter(Boolean) as string[];
 
@@ -187,11 +208,15 @@ export function LibraryBrowser({
   const toggleQuickStart = () => {
     setQuickStartOpen((open) => {
       const next = !open;
-      try {
-        localStorage.setItem(QUICK_START_KEY, next ? "1" : "0");
-      } catch {
-        /* private mode */
-      }
+      writeDisclosureOpen(QUICK_START_KEY, next);
+      return next;
+    });
+  };
+
+  const toggleHoliday = () => {
+    setHolidayOpen((open) => {
+      const next = !open;
+      writeDisclosureOpen(HOLIDAY_KEY, next);
       return next;
     });
   };
@@ -228,6 +253,62 @@ export function LibraryBrowser({
               </li>
             ))}
           </ul>
+        ) : null}
+      </div>
+
+      <div className="library-section">
+        <button
+          type="button"
+          className="library-disclosure library-heading"
+          aria-expanded={holidayOpen}
+          aria-controls="library-holiday"
+          onClick={toggleHoliday}
+        >
+          Holiday
+        </button>
+        {holidayOpen ? (
+          <>
+            <p className="library-credit">
+              Curated Christmas and holiday MusicXML from{" "}
+              <a
+                href="https://musetrainer.github.io/library/"
+                target="_blank"
+                rel="noreferrer"
+              >
+                MuseTrainer
+              </a>{" "}
+              and{" "}
+              <a
+                href="https://github.com/PracticalEngineering/Easy-Piano-Note-System"
+                target="_blank"
+                rel="noreferrer"
+              >
+                Easy-Piano-Note-System
+              </a>{" "}
+              (public domain / CPDL editions; some carols are choral settings).
+            </p>
+            {filteredHoliday.length === 0 ? (
+              emptyQuery
+            ) : (
+              <ul id="library-holiday" className="sample-list library-quick-list">
+                {filteredHoliday.map((sample) => (
+                  <li key={sample.id}>
+                    <button
+                      type="button"
+                      className="btn large"
+                      disabled={loadingId === sample.id}
+                      onClick={() => onSelect(sample)}
+                    >
+                      <span className="sample-title">{sample.title}</span>
+                      <span className="sample-composer">
+                        {loadingId === sample.id ? "Loading…" : sample.composer}
+                      </span>
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </>
         ) : null}
       </div>
 
@@ -270,7 +351,6 @@ export function LibraryBrowser({
               placeholder="Search scores…"
               value={query}
               onChange={(e) => setQuery(e.target.value)}
-              disabled={catalog === "remote" && !remote}
             />
           </label>
           {catalog === "remote" ? (

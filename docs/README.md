@@ -30,4 +30,5 @@ Architecture decisions and project notes for Music Mind.
 - [0018 – Private Access-gated personal scores](adr/0018-private-access-scores.md) — KV + path-scoped Cloudflare Access + Worker email allowlist; Personal library UI; Quick start stays public-domain only
 - [0019 – Library grid and recent scores](adr/0019-library-grid-and-recent.md) — Collapsible Quick start; 4-column catalog grid with search, source, and sort; local recent list (extends 0013)
 - [0020 – Stuck-note flash + hand-split hint popover](adr/0020-stuck-note-hints.md) — 4s dwell (or Show hint / 3 wrong) flashes Williams LEDs and shows bass/treble note names; practice listen-bar key-lights toggle (extends 0001)
+- [0021 – Holiday curated collection](adr/0021-holiday-curated-collection.md) — Library Holiday disclosure; static remote MuseTrainer + Easy-Piano-Note-System Christmas `.mxl` list; NextScore left as manual Open file (CORS) (extends 0005 / 0007 / 0019)
 
