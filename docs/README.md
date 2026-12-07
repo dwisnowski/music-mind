@@ -29,3 +29,5 @@ Architecture decisions and project notes for Music Mind.
 - [0017 – Write note multi-select](adr/0017-write-note-multi-select.md) — Click/Shift/Ctrl·Cmd selection on OSMD; highlight; delete / transpose / duration on the selection (extends 0011 / 0016)
 - [0018 – Private Access-gated personal scores](adr/0018-private-access-scores.md) — KV + path-scoped Cloudflare Access + Worker email allowlist; Personal library UI; Quick start stays public-domain only
 - [0019 – Library grid and recent scores](adr/0019-library-grid-and-recent.md) — Collapsible Quick start; 4-column catalog grid with search, source, and sort; local recent list (extends 0013)
+- [0020 – Stuck-note flash + hand-split hint popover](adr/0020-stuck-note-hints.md) — 4s dwell (or Show hint / 3 wrong) flashes Williams LEDs and shows bass/treble note names; practice listen-bar key-lights toggle (extends 0001)
+

@@ -71,12 +71,17 @@ export class WilliamsLights {
   private adapter: MidiAdapter | null = null;
   /** When false, do not emit light MIDI (non-Williams pianos). Profile stays unchanged. */
   private deviceLightsEnabled = true;
+  private flashTimer: number | null = null;
+  private flashNotes: number[] = [];
+  private flashOn = false;
+  private flashIntervalMs = 450;
 
   constructor(profile: LightProfile = loadLightProfile()) {
     this.profile = profile;
   }
 
   setAdapter(adapter: MidiAdapter | null) {
+    this.stopFlashExpected();
     this.clear();
     this.adapter = adapter;
   }
@@ -87,7 +92,10 @@ export class WilliamsLights {
    */
   setDeviceLightsEnabled(enabled: boolean) {
     if (this.deviceLightsEnabled === enabled) return;
-    if (!enabled) this.clear();
+    if (!enabled) {
+      this.stopFlashExpected();
+      this.clear();
+    }
     this.deviceLightsEnabled = enabled;
   }
 
@@ -100,6 +108,7 @@ export class WilliamsLights {
   }
 
   setProfile(profile: LightProfile) {
+    this.stopFlashExpected();
     this.clear();
     this.profile = profile;
     saveLightProfile(profile);
@@ -107,6 +116,7 @@ export class WilliamsLights {
 
   /** Light exactly these MIDI notes on the practice channel (expected keys). */
   setExpected(notes: Iterable<number>) {
+    if (this.flashTimer != null) this.stopFlashExpected();
     const channel = this.profile.channel;
     const next = new Set([...notes].map((n) => litKey(channel, n)));
     for (const key of this.lit) {
@@ -122,6 +132,79 @@ export class WilliamsLights {
         this.sendNoteOn(ch, note);
         this.lit.add(key);
       }
+    }
+  }
+
+  /**
+   * Flash practice-channel LEDs for the given notes until stopped.
+   * No-op when mode is off or device lights are gated.
+   */
+  startFlashExpected(notes: Iterable<number>, intervalMs = 450) {
+    const list = [...new Set([...notes])].sort((a, b) => a - b);
+    if (
+      list.length === 0 ||
+      this.profile.mode === "off" ||
+      !this.deviceLightsEnabled ||
+      !this.adapter
+    ) {
+      this.stopFlashExpected();
+      return;
+    }
+
+    const same =
+      list.length === this.flashNotes.length &&
+      list.every((n, i) => n === this.flashNotes[i]);
+    if (same && this.flashTimer != null) {
+      this.flashIntervalMs = intervalMs;
+      return;
+    }
+
+    this.stopFlashExpected();
+    this.flashNotes = list;
+    this.flashIntervalMs = intervalMs;
+    this.flashOn = true;
+    this.setExpectedLitOnly(list);
+
+    this.flashTimer = window.setInterval(() => {
+      this.flashOn = !this.flashOn;
+      if (this.flashOn) this.setExpectedLitOnly(this.flashNotes);
+      else this.clearLitOnly();
+    }, this.flashIntervalMs);
+  }
+
+  stopFlashExpected() {
+    if (this.flashTimer != null) {
+      window.clearInterval(this.flashTimer);
+      this.flashTimer = null;
+    }
+    this.flashNotes = [];
+    this.flashOn = false;
+  }
+
+  private setExpectedLitOnly(notes: number[]) {
+    const channel = this.profile.channel;
+    const next = new Set(notes.map((n) => litKey(channel, n)));
+    for (const key of this.lit) {
+      if (!next.has(key)) {
+        const { channel: ch, note } = parseLitKey(key);
+        this.sendNoteOff(ch, note);
+        this.lit.delete(key);
+      }
+    }
+    for (const key of next) {
+      if (!this.lit.has(key)) {
+        const { channel: ch, note } = parseLitKey(key);
+        this.sendNoteOn(ch, note);
+        this.lit.add(key);
+      }
+    }
+  }
+
+  private clearLitOnly() {
+    for (const key of [...this.lit]) {
+      const { channel, note } = parseLitKey(key);
+      this.sendNoteOff(channel, note);
+      this.lit.delete(key);
     }
   }
 
@@ -145,11 +228,8 @@ export class WilliamsLights {
   }
 
   clear() {
-    for (const key of [...this.lit]) {
-      const { channel, note } = parseLitKey(key);
-      this.sendNoteOff(channel, note);
-      this.lit.delete(key);
-    }
+    this.stopFlashExpected();
+    this.clearLitOnly();
   }
 
   /**

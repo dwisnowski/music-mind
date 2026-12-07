@@ -1,11 +1,19 @@
-import type { Hand, ScoreEvent, LoadedScore } from "../score/types";
+import { midiToName } from "../midi/types";
+import type { Hand, ScoreEvent, LoadedScore, ScoreNote } from "../score/types";
 import { filterEventByHand, pitchClassSet } from "../score/types";
 
 export type NoteResult = "pending" | "correct" | "hinted" | "wrong";
 
+export interface ExpectedByStaff {
+  treble: number[];
+  bass: number[];
+}
+
 export interface FeedbackState {
   eventIndex: number;
   expected: Set<number>;
+  /** Remaining expected MIDI split by staff (treble = staff 0, bass = staff ≥ 1). */
+  expectedByStaff: ExpectedByStaff;
   heldCorrect: Set<number>;
   wrongFlash: Set<number>;
   hinted: boolean;
@@ -15,6 +23,20 @@ export interface FeedbackState {
 }
 
 export type FeedbackListener = (state: FeedbackState) => void;
+
+function splitByStaff(notes: ScoreNote[], heldCorrect: Set<number>): ExpectedByStaff {
+  const treble = new Set<number>();
+  const bass = new Set<number>();
+  for (const n of notes) {
+    if (heldCorrect.has(n.midi)) continue;
+    if (n.staffIndex === 0) treble.add(n.midi);
+    else bass.add(n.midi);
+  }
+  return {
+    treble: [...treble].sort((a, b) => a - b),
+    bass: [...bass].sort((a, b) => a - b),
+  };
+}
 
 export class FeedbackEngine {
   private score: LoadedScore | null = null;
@@ -106,9 +128,13 @@ export class FeedbackEngine {
   getState(): FeedbackState {
     const event = this.currentEvent();
     const expected = event ? pitchClassSet(event.notes) : new Set<number>();
+    const expectedByStaff = event
+      ? splitByStaff(event.notes, this.heldCorrect)
+      : { treble: [], bass: [] };
     return {
       eventIndex: this.eventIndex,
       expected,
+      expectedByStaff,
       heldCorrect: new Set(this.heldCorrect),
       wrongFlash: new Set(this.wrongFlash),
       hinted: this.hinted,
@@ -211,7 +237,7 @@ export class FeedbackEngine {
     if (expected.size === 0) return "…";
     const names = [...expected]
       .sort((a, b) => a - b)
-      .map((n) => midiName(n))
+      .map((n) => midiToName(n))
       .join(" + ");
     const progress = `${this.eventIndex + 1}/${this.score.events.length}`;
     return `Waiting for ${names} · ${progress}`;
@@ -221,9 +247,4 @@ export class FeedbackEngine {
     const state = this.getState();
     for (const listener of this.listeners) listener(state);
   }
-}
-
-function midiName(note: number): string {
-  const names = ["C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"];
-  return `${names[note % 12]}${Math.floor(note / 12) - 1}`;
 }

@@ -29,6 +29,7 @@ import { PianoClickSynth } from "./audio/pianoClickSynth";
 import { WilliamsLights, loadLightProfile, type LightProfile } from "./lights/williamsLights";
 import { ScoreView, type ListenTransport } from "./ui/ScoreView";
 import { PianoKeyboard, type KeyVisualState } from "./ui/PianoKeyboard";
+import { StuckHintPopover } from "./ui/StuckHintPopover";
 import { ConnectPanel } from "./ui/ConnectPanel";
 import { LightsPanel } from "./ui/LightsPanel";
 import { PianoControlsHelp } from "./ui/PianoControlsHelp";
@@ -191,6 +192,7 @@ export default function App() {
   const [pianoControlsEnabled, setPianoControlsEnabled] = useState(loadPianoControlsEnabled);
   const [soundEnabled, setSoundEnabled] = useState(loadSoundEnabled);
   const [listenMidiSound, setListenMidiSound] = useState(loadListenMidiSound);
+  const [stuckHintActive, setStuckHintActive] = useState(false);
   const [pianoControlsHelpOpen, setPianoControlsHelpOpen] = useState(false);
   const [dockSpacerPx, setDockSpacerPx] = useState(0);
   const [loadingSampleId, setLoadingSampleId] = useState<string | null>(null);
@@ -221,6 +223,7 @@ export default function App() {
   const gamesHubActive = appMode === "games";
   const writeActive = appMode === "write";
   const freePracticeActive = appMode === "freePractice";
+  const practiceActive = appMode === "practice";
   const gameActive =
     appMode === "fallingLights" || appMode === "echoGhost" || appMode === "balloonPop";
   const gamesSegmentActive = gamesHubActive || gameActive;
@@ -388,16 +391,91 @@ export default function App() {
   }, []);
 
   useEffect(() => {
-    if (listenActive || gameActive || freePracticeActive) return;
+    if (listenActive || gameActive || freePracticeActive || writeActive) {
+      setStuckHintActive(false);
+      lightsRef.current.stopFlashExpected();
+      return;
+    }
     if (!feedback) return;
+    if (feedback.done) {
+      setStuckHintActive(false);
+      lightsRef.current.clear();
+      return;
+    }
+    if (stuckHintActive) return;
     if (feedback.hinted || feedback.expected.size > 0) {
       const profile = lightsRef.current.getProfile();
       if (profile.mode === "noteOn") {
         lightsRef.current.setExpected(feedback.expected);
       }
     }
-    if (feedback.done) lightsRef.current.clear();
-  }, [feedback, listenActive, gameActive, freePracticeActive]);
+  }, [
+    feedback,
+    listenActive,
+    gameActive,
+    freePracticeActive,
+    writeActive,
+    stuckHintActive,
+  ]);
+
+  // 4s dwell → stuck hint; Show hint / 3-wrong (`hinted`) opens immediately.
+  useEffect(() => {
+    if (!practiceActive || listenActive || !feedback || feedback.done) {
+      setStuckHintActive(false);
+      lightsRef.current.stopFlashExpected();
+      return;
+    }
+    if (feedback.hinted) {
+      setStuckHintActive(true);
+      return;
+    }
+    setStuckHintActive(false);
+    const eventIndex = feedback.eventIndex;
+    const timer = window.setTimeout(() => {
+      const latest = feedbackRef.current;
+      if (!latest || latest.done || latest.eventIndex !== eventIndex) return;
+      setStuckHintActive(true);
+    }, 4000);
+    return () => window.clearTimeout(timer);
+  }, [
+    practiceActive,
+    listenActive,
+    feedback?.eventIndex,
+    feedback?.done,
+    feedback?.hinted,
+  ]);
+
+  const stuckRemainingKey =
+    feedback == null
+      ? ""
+      : [...feedback.expectedByStaff.bass, ...feedback.expectedByStaff.treble].join(",");
+
+  // Flash remaining expected keys while stuck hint is active.
+  // startFlashExpected no-ops when the note set is unchanged so wrong-note emits do not restart.
+  useEffect(() => {
+    if (!stuckHintActive || !feedback || feedback.done || listenActive) {
+      lightsRef.current.stopFlashExpected();
+      return;
+    }
+    const remaining = stuckRemainingKey
+      ? stuckRemainingKey.split(",").map((n) => Number(n))
+      : [];
+    if (remaining.length === 0) {
+      lightsRef.current.stopFlashExpected();
+      return;
+    }
+    if (lightsRef.current.getProfile().mode === "noteOn") {
+      lightsRef.current.startFlashExpected(remaining);
+    } else {
+      lightsRef.current.stopFlashExpected();
+    }
+  }, [
+    stuckHintActive,
+    stuckRemainingKey,
+    feedback,
+    listenActive,
+    lightProfile.mode,
+  ]);
 
   const fpScaleMidis = useMemo(() => {
     if (!freePracticeActive) return [] as number[];
@@ -1501,6 +1579,60 @@ export default function App() {
               </button>
               <button
                 type="button"
+                className={`btn score-listen-lights-btn ${
+                  lightProfile.mode === "noteOn" ? "active" : ""
+                }`}
+                aria-pressed={lightProfile.mode === "noteOn"}
+                disabled={!deviceSupportsLights}
+                aria-label={
+                  lightProfile.mode === "noteOn"
+                    ? "Key lights on — piano LEDs show practice hints"
+                    : "Key lights off"
+                }
+                title={
+                  !deviceSupportsLights
+                    ? "Physical key lights are Williams-only"
+                    : lightProfile.mode === "noteOn"
+                      ? "Key lights on: practice and Listen drive piano LEDs"
+                      : "Key lights off: on-screen hints only"
+                }
+                onClick={() =>
+                  onLightProfile({
+                    ...lightProfile,
+                    mode: lightProfile.mode === "noteOn" ? "off" : "noteOn",
+                  })
+                }
+              >
+                {lightProfile.mode === "noteOn" ? (
+                  <svg
+                    className="score-listen-lights-icon"
+                    viewBox="0 0 24 24"
+                    width="18"
+                    height="18"
+                    aria-hidden="true"
+                  >
+                    <path
+                      fill="currentColor"
+                      d="M9 21c0 .55.45 1 1 1h4c.55 0 1-.45 1-1v-1H9v1zm3-19C8.14 2 5 5.14 5 9c0 2.38 1.19 4.47 3 5.74V17c0 .55.45 1 1 1h6c.55 0 1-.45 1-1v-2.26c1.81-1.27 3-3.36 3-5.74 0-3.86-3.14-7-7-7z"
+                    />
+                  </svg>
+                ) : (
+                  <svg
+                    className="score-listen-lights-icon"
+                    viewBox="0 0 24 24"
+                    width="18"
+                    height="18"
+                    aria-hidden="true"
+                  >
+                    <path
+                      fill="currentColor"
+                      d="M12 2C8.14 2 5 5.14 5 9c0 2.38 1.19 4.47 3 5.74V17c0 .55.45 1 1 1h.34L3.71 6.29 5.12 4.88 20.12 19.88l-1.41 1.41-3.05-3.05H15c-.55 0-1-.45-1-1v-.26l-.36-.25C14.91 15.18 19 12.05 19 9c0-.34-.03-.66-.08-.98l1.77-1.77C20.89 7.35 21 8.15 21 9c0 2.38-1.19 4.47-3 5.74V17c0 .55-.45 1-1 1h-1v1c0 .55-.45 1-1 1h-4c-.55 0-1-.45-1-1v-1H9.5l-1.62 1.62L3.71 21.29 2.29 19.88 20.12 2.05l1.41 1.41L12.8 12.2A6.93 6.93 0 0 0 12 2z"
+                    />
+                  </svg>
+                )}
+              </button>
+              <button
+                type="button"
                 className={`btn primary score-listen-btn ${listenPlaying ? "listening" : ""}`}
                 onClick={togglePlayPause}
                 title={playPauseTitle}
@@ -1527,6 +1659,9 @@ export default function App() {
                 Restart
               </button>
             </div>
+            {stuckHintActive && feedback && !feedback.done && !listenActive ? (
+              <StuckHintPopover expectedByStaff={feedback.expectedByStaff} />
+            ) : null}
             <ScoreView
               xml={score.xml}
               events={score.events}
