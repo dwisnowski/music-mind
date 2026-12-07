@@ -112,7 +112,7 @@ export class FallingLightsEngine {
 
   start(bpm = DEFAULT_BPM, opts?: FallingLightsStartOptions): void {
     this.stopLoop();
-    this.bpm = Math.min(200, Math.max(40, bpm));
+    this.bpm = Math.min(200, Math.max(10, bpm));
     const msPerBeat = 60_000 / this.bpm;
     const now = performance.now();
     this.clock.start(now);

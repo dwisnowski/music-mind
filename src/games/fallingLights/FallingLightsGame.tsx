@@ -7,7 +7,7 @@ import {
   DEFAULT_BPM,
   FALL_BEATS,
   FLASH_MS,
-  JUDGED_FADE_MS,
+  MIDDLE_C_MIDI,
 } from "./constants";
 import {
   FallingLightsEngine,
@@ -31,6 +31,9 @@ interface FallingLightsGameProps {
   startEventIndex?: number;
   initialBpm?: number;
 }
+
+type SpeedPercent = 25 | 50 | 75 | 100;
+const SPEED_OPTIONS: SpeedPercent[] = [25, 50, 75, 100];
 
 interface Particle {
   x: number;
@@ -58,7 +61,9 @@ export function FallingLightsGame({
 }: FallingLightsGameProps) {
   const [snap, setSnap] = useState<FallingLightsSnapshot>(() => engine.snapshot());
   const [bpm, setBpm] = useState(initialBpm);
+  const [speedPct, setSpeedPct] = useState<SpeedPercent>(100);
   const [startError, setStartError] = useState<string | null>(null);
+  const [fullscreen, setFullscreen] = useState(false);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const snapRef = useRef(snap);
   const layoutRef = useRef<KeyLayout | null>(null);
@@ -187,6 +192,27 @@ export function FallingLightsGame({
     return () => canvas.removeEventListener("pointerdown", onPointer);
   }, [engine]);
 
+  useEffect(() => {
+    if (!fullscreen) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        e.preventDefault();
+        setFullscreen(false);
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [fullscreen]);
+
+  useEffect(() => {
+    if (!fullscreen) return;
+    const prev = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
+    return () => {
+      document.body.style.overflow = prev;
+    };
+  }, [fullscreen]);
+
   const leftName = useMemo(() => midiToName(snap.homeKeys.left), [snap.homeKeys.left]);
   const rightName = useMemo(() => midiToName(snap.homeKeys.right), [snap.homeKeys.right]);
   const active = snap.phase === "countdown" || snap.phase === "playing";
@@ -194,6 +220,8 @@ export function FallingLightsGame({
   const displayTitle = scoreDriven
     ? (scorePattern?.title ?? score?.title ?? "Score")
     : "Falling Lights";
+
+  const effectiveBpm = Math.min(200, Math.max(10, Math.round((bpm * speedPct) / 100)));
 
   const onStart = () => {
     setStartError(null);
@@ -205,7 +233,7 @@ export function FallingLightsGame({
         setStartError("No playable notes found in this score for the selected hands.");
         return;
       }
-      engine.start(bpm, {
+      engine.start(effectiveBpm, {
         pattern: built.notes,
         title: built.title,
         midiMin: built.midiMin,
@@ -213,39 +241,100 @@ export function FallingLightsGame({
       });
       return;
     }
-    engine.start(bpm);
+    engine.start(effectiveBpm);
   };
 
+  const bpmField = (
+    <label className="field inline" title={`Play at ${speedPct}% → ${effectiveBpm} BPM`}>
+      <span>BPM</span>
+      <input
+        type="number"
+        min={40}
+        max={200}
+        value={bpm}
+        disabled={active}
+        onChange={(e) => setBpm(Math.min(200, Math.max(40, Number(e.target.value) || DEFAULT_BPM)))}
+      />
+    </label>
+  );
+
+  const speedToggle = (
+    <div className="mode-group falling-lights-speed" role="group" aria-label="Playback speed">
+      {SPEED_OPTIONS.map((pct) => (
+        <button
+          key={pct}
+          type="button"
+          className={`btn mode-seg${speedPct === pct ? " primary" : ""}`}
+          disabled={active}
+          aria-pressed={speedPct === pct}
+          title={`Play at ${pct}% speed (${Math.round((bpm * pct) / 100)} BPM)`}
+          onClick={() => setSpeedPct(pct)}
+        >
+          {pct}%
+        </button>
+      ))}
+    </div>
+  );
+
   return (
-    <div className="falling-lights">
-      <div className="falling-lights-bar">
-        <div className="falling-lights-titles">
-          <h2>Falling Lights</h2>
-          <p>
-            {scoreDriven ? (
-              <>
-                Play <strong>{displayTitle}</strong> — hit each falling bar as it reaches the keys.
-              </>
+    <div className={`falling-lights${fullscreen ? " falling-lights-fullscreen" : ""}`}>
+      {fullscreen ? (
+        <button
+          type="button"
+          className="btn falling-lights-fs-exit"
+          onClick={() => setFullscreen(false)}
+          title="Exit full screen (Esc)"
+        >
+          Exit full screen
+        </button>
+      ) : null}
+
+      {!fullscreen ? (
+        <div className="falling-lights-bar">
+          <div className="falling-lights-titles">
+            <h2>Falling Lights</h2>
+            <p>
+              {scoreDriven ? (
+                <>
+                  Play <strong>{displayTitle}</strong> — hit each falling bar as it reaches the keys.
+                </>
+              ) : (
+                <>
+                  Hit <strong className="lane-left">{leftName}</strong> (left) and{" "}
+                  <strong className="lane-right">{rightName}</strong> (right) as bars reach the keys.
+                </>
+              )}
+            </p>
+          </div>
+          <div className="falling-lights-actions">
+            {bpmField}
+            {speedToggle}
+            {snap.phase === "idle" || snap.phase === "finished" ? (
+              <button type="button" className="btn primary" onClick={onStart}>
+                {snap.phase === "finished" ? "Play again" : "Start"}
+              </button>
             ) : (
-              <>
-                Hit <strong className="lane-left">{leftName}</strong> (left) and{" "}
-                <strong className="lane-right">{rightName}</strong> (right) as bars reach the keys.
-              </>
+              <button type="button" className="btn" onClick={() => engine.stop()}>
+                Stop
+              </button>
             )}
-          </p>
+            <button
+              type="button"
+              className="btn"
+              onClick={() => setFullscreen(true)}
+              title="Play full screen"
+            >
+              Full screen
+            </button>
+            <button type="button" className="btn ghost" onClick={onExit}>
+              Exit
+            </button>
+          </div>
         </div>
-        <div className="falling-lights-actions">
-          <label className="field inline">
-            <span>BPM</span>
-            <input
-              type="number"
-              min={40}
-              max={200}
-              value={bpm}
-              disabled={active}
-              onChange={(e) => setBpm(Math.min(200, Math.max(40, Number(e.target.value) || DEFAULT_BPM)))}
-            />
-          </label>
+      ) : (
+        <div className="falling-lights-fs-actions" aria-label="Full screen controls">
+          {bpmField}
+          {speedToggle}
           {snap.phase === "idle" || snap.phase === "finished" ? (
             <button type="button" className="btn primary" onClick={onStart}>
               {snap.phase === "finished" ? "Play again" : "Start"}
@@ -255,11 +344,8 @@ export function FallingLightsGame({
               Stop
             </button>
           )}
-          <button type="button" className="btn ghost" onClick={onExit}>
-            Exit
-          </button>
         </div>
-      </div>
+      )}
 
       <div className="falling-lights-stage">
         <canvas ref={canvasRef} className="falling-lights-canvas" aria-label="Falling Lights stage" />
@@ -293,7 +379,7 @@ export function FallingLightsGame({
         ) : null}
       </div>
 
-      <div className="falling-lights-hud" aria-live="polite">
+      <div className={`falling-lights-hud${fullscreen ? " falling-lights-hud-fs" : ""}`} aria-live="polite">
         <span>Hits {snap.score.hits}/{snap.score.total || "—"}</span>
         <span>Combo {snap.score.combo}</span>
         {scoreDriven ? (
@@ -323,9 +409,10 @@ function collectLitKeys(s: FallingLightsSnapshot, now: number): Map<number, "upc
     lit.set(s.lastFlash.midi, "flash");
   }
   for (const t of s.targets) {
-    if (t.judged) continue;
+    const holdEnd = t.hitTimePerf + t.durationBeats * s.msPerBeat;
     const delta = now - t.hitTimePerf;
-    if (delta >= -GOOD_WINDOW_MS * 2 && delta <= GOOD_WINDOW_MS) {
+    // Approaching the line, or still crossing (held for bar duration).
+    if (delta >= -GOOD_WINDOW_MS * 2 && now <= holdEnd) {
       if (!lit.has(t.midi)) lit.set(t.midi, "upcoming");
     }
   }
@@ -365,19 +452,14 @@ function drawBar(
   const geom = layout.keys.get(t.midi);
   if (!geom) return;
 
-  let alpha = 1;
-  if (t.judged) {
-    const judgedAt = t.judgedAtPerf ?? now;
-    const age = now - judgedAt;
-    if (age >= JUDGED_FADE_MS) return;
-    alpha = 1 - age / JUDGED_FADE_MS;
-  }
-
+  // Keep falling after onset: bottom crosses the hit line at hitTimePerf;
+  // top clears the line at hitTimePerf + duration (hold through the bar length).
   const yBottom = judgeY - ((t.hitTimePerf - now) / s.msPerBeat) * pxPerBeat;
   const barH = Math.max(8, t.durationBeats * pxPerBeat);
   const yTop = yBottom - barH;
 
-  if (yBottom < spawnY - 40 || yTop > judgeY + 8) return;
+  // Cull only once the entire bar has passed the judgment line into the keyboard.
+  if (yBottom < spawnY - 40 || yTop >= judgeY) return;
 
   const scale = geom.isBlack ? 0.88 : 0.92;
   const w = geom.w * scale;
@@ -386,7 +468,6 @@ function drawBar(
   const colors = handColors(bass);
 
   ctx.save();
-  ctx.globalAlpha = alpha;
 
   if (t.judged && t.result === "miss") {
     ctx.shadowColor = "rgba(120,120,120,0.5)";
@@ -437,6 +518,7 @@ function drawKeyboard(
 
   for (const k of layout.whites) {
     const state = lit.get(k.midi);
+    const isMiddleC = k.midi === MIDDLE_C_MIDI;
     let fill = "#c8c4bc";
     if (state === "flash") {
       const bass = s.lastFlash?.midi === k.midi
@@ -444,13 +526,14 @@ function drawKeyboard(
         : false;
       fill = bass ? LH_BOT : RH_BOT;
     } else if (state === "upcoming") {
-      fill = "#e8e4dc";
+      fill = isMiddleC ? "#f0d0d0" : "#e8e4dc";
     } else {
-      fill = "#f2f0ea";
+      // Middle C landmark (MIDI 60 / C4) — light red so orientation is clear.
+      fill = isMiddleC ? "#f2b8b8" : "#f2f0ea";
     }
     ctx.fillStyle = fill;
     ctx.fillRect(k.x + 0.5, judgeY, k.w - 1, keyboardH);
-    ctx.strokeStyle = "rgba(0,0,0,0.2)";
+    ctx.strokeStyle = isMiddleC && !state ? "rgba(180, 60, 60, 0.45)" : "rgba(0,0,0,0.2)";
     ctx.lineWidth = 1;
     ctx.strokeRect(k.x + 0.5, judgeY, k.w - 1, keyboardH);
 
@@ -467,6 +550,16 @@ function drawKeyboard(
       ctx.strokeStyle = "rgba(255,255,255,0.9)";
       ctx.lineWidth = 2;
       ctx.strokeRect(k.x + 1, judgeY + 1, k.w - 2, keyboardH - 2);
+    }
+
+    if (isMiddleC && !state) {
+      ctx.fillStyle = "rgba(160, 50, 50, 0.75)";
+      ctx.font = "600 10px DM Sans, sans-serif";
+      ctx.textAlign = "center";
+      ctx.textBaseline = "bottom";
+      ctx.fillText("C4", k.x + k.w / 2, judgeY + keyboardH - 4);
+      ctx.textAlign = "left";
+      ctx.textBaseline = "alphabetic";
     }
   }
 
