@@ -15,13 +15,16 @@ import {
   FALLING_RIGHT_MIDI,
 } from "./constants";
 import { buildFallingLightsPattern } from "./patterns";
+import type { ScorePatternNote } from "./scorePattern";
 
 export type FallingLightsPhase = "idle" | "countdown" | "playing" | "finished";
+export type FallingLightsContentMode = "generated" | "score";
 
 export interface FallingTarget {
   id: string;
   lane: GameLane;
   midi: number;
+  staffIndex: number;
   /** Absolute performance.now() when the target crosses the judgment line. */
   hitTimePerf: number;
   judged: boolean;
@@ -30,6 +33,8 @@ export interface FallingTarget {
 
 export interface FallingLightsSnapshot {
   phase: FallingLightsPhase;
+  contentMode: FallingLightsContentMode;
+  title: string | null;
   bpm: number;
   msPerBeat: number;
   fallDurationMs: number;
@@ -38,8 +43,18 @@ export interface FallingLightsSnapshot {
   countInBeat: number;
   targets: FallingTarget[];
   score: SessionScore;
-  lastFlash: { lane: GameLane; grade: JudgmentGrade; atPerf: number } | null;
+  lastFlash: { lane: GameLane; midi: number; grade: JudgmentGrade; atPerf: number } | null;
   homeKeys: { left: number; right: number };
+  midiMin: number;
+  midiMax: number;
+}
+
+export interface FallingLightsStartOptions {
+  /** Pre-built score notes; when omitted, uses the generated C3/C5 pattern. */
+  pattern?: ScorePatternNote[];
+  title?: string;
+  midiMin?: number;
+  midiMax?: number;
 }
 
 type Listener = (snap: FallingLightsSnapshot) => void;
@@ -48,12 +63,16 @@ export class FallingLightsEngine {
   private clock = new GameClock();
   private listeners = new Set<Listener>();
   private phase: FallingLightsPhase = "idle";
+  private contentMode: FallingLightsContentMode = "generated";
+  private title: string | null = null;
   private bpm = DEFAULT_BPM;
   private targets: FallingTarget[] = [];
   private score = emptySessionScore();
   private lastFlash: FallingLightsSnapshot["lastFlash"] = null;
   private raf = 0;
   private finishedScheduled = false;
+  private midiMin = FALLING_LEFT_MIDI;
+  private midiMax = FALLING_RIGHT_MIDI;
 
   subscribe(listener: Listener): () => void {
     this.listeners.add(listener);
@@ -71,6 +90,8 @@ export class FallingLightsEngine {
     }
     return {
       phase: this.phase,
+      contentMode: this.contentMode,
+      title: this.title,
       bpm: this.bpm,
       msPerBeat,
       fallDurationMs,
@@ -80,10 +101,12 @@ export class FallingLightsEngine {
       score: { ...this.score },
       lastFlash: this.lastFlash,
       homeKeys: { left: FALLING_LEFT_MIDI, right: FALLING_RIGHT_MIDI },
+      midiMin: this.midiMin,
+      midiMax: this.midiMax,
     };
   }
 
-  start(bpm = DEFAULT_BPM): void {
+  start(bpm = DEFAULT_BPM, opts?: FallingLightsStartOptions): void {
     this.stopLoop();
     this.bpm = Math.min(200, Math.max(40, bpm));
     const msPerBeat = 60_000 / this.bpm;
@@ -95,14 +118,35 @@ export class FallingLightsEngine {
     this.finishedScheduled = false;
 
     const playStartPerf = now + COUNT_IN_BEATS * msPerBeat;
-    const pattern = buildFallingLightsPattern(DEFAULT_PATTERN_BEATS);
-    this.targets = pattern.map((note, i) => ({
-      id: `t-${i}-${note.lane}-${note.beat}`,
-      lane: note.lane,
-      midi: note.midi,
-      hitTimePerf: playStartPerf + note.beat * msPerBeat,
-      judged: false,
-    }));
+    const scorePattern = opts?.pattern;
+    if (scorePattern && scorePattern.length > 0) {
+      this.contentMode = "score";
+      this.title = opts?.title ?? null;
+      this.midiMin = opts?.midiMin ?? Math.min(...scorePattern.map((n) => n.midi));
+      this.midiMax = opts?.midiMax ?? Math.max(...scorePattern.map((n) => n.midi));
+      this.targets = scorePattern.map((note, i) => ({
+        id: `t-${i}-${note.midi}-${note.beat}`,
+        lane: note.lane,
+        midi: note.midi,
+        staffIndex: note.staffIndex,
+        hitTimePerf: playStartPerf + note.beat * msPerBeat,
+        judged: false,
+      }));
+    } else {
+      this.contentMode = "generated";
+      this.title = null;
+      this.midiMin = FALLING_LEFT_MIDI;
+      this.midiMax = FALLING_RIGHT_MIDI;
+      const pattern = buildFallingLightsPattern(DEFAULT_PATTERN_BEATS);
+      this.targets = pattern.map((note, i) => ({
+        id: `t-${i}-${note.lane}-${note.beat}`,
+        lane: note.lane,
+        midi: note.midi,
+        staffIndex: note.lane === "left" ? 1 : 0,
+        hitTimePerf: playStartPerf + note.beat * msPerBeat,
+        judged: false,
+      }));
+    }
     this.score.total = this.targets.length;
 
     this.emit();
@@ -125,15 +169,29 @@ export class FallingLightsEngine {
     if (this.phase !== "playing" && this.phase !== "countdown") return;
 
     const nowPerf = this.clock.toPerf(midiTimestamp);
-    const lane = laneForMidi(midi);
-    if (!lane) return;
 
     if (this.phase === "countdown") {
       this.phase = "playing";
     }
 
+    if (this.contentMode === "generated") {
+      const lane = laneForHomeMidi(midi);
+      if (!lane) return;
+      const candidate = this.targets
+        .filter((t) => !t.judged && t.lane === lane)
+        .map((t) => ({ t, delta: nowPerf - t.hitTimePerf }))
+        .filter(({ delta }) => delta >= -GOOD_WINDOW_MS && delta <= GOOD_WINDOW_MS)
+        .sort((a, b) => Math.abs(a.delta) - Math.abs(b.delta))[0];
+      if (!candidate) return;
+      const grade = gradeTiming(candidate.delta);
+      if (!grade) return;
+      this.applyHit(candidate.t, grade, nowPerf);
+      return;
+    }
+
+    // Score mode: match by pitch.
     const candidate = this.targets
-      .filter((t) => !t.judged && t.lane === lane)
+      .filter((t) => !t.judged && t.midi === midi)
       .map((t) => ({ t, delta: nowPerf - t.hitTimePerf }))
       .filter(({ delta }) => delta >= -GOOD_WINDOW_MS && delta <= GOOD_WINDOW_MS)
       .sort((a, b) => Math.abs(a.delta) - Math.abs(b.delta))[0];
@@ -155,7 +213,7 @@ export class FallingLightsEngine {
     else this.score.good += 1;
     this.score.combo += 1;
     this.score.maxCombo = Math.max(this.score.maxCombo, this.score.combo);
-    this.lastFlash = { lane: target.lane, grade, atPerf };
+    this.lastFlash = { lane: target.lane, midi: target.midi, grade, atPerf };
     this.emit();
     this.maybeFinish(atPerf);
   }
@@ -166,7 +224,7 @@ export class FallingLightsEngine {
     target.result = "miss";
     this.score.miss += 1;
     this.score.combo = 0;
-    this.lastFlash = { lane: target.lane, grade: "miss", atPerf };
+    this.lastFlash = { lane: target.lane, midi: target.midi, grade: "miss", atPerf };
     this.emit();
     this.maybeFinish(atPerf);
   }
@@ -223,7 +281,7 @@ export class FallingLightsEngine {
   }
 }
 
-function laneForMidi(midi: number): GameLane | null {
+function laneForHomeMidi(midi: number): GameLane | null {
   if (midi === FALLING_LEFT_MIDI) return "left";
   if (midi === FALLING_RIGHT_MIDI) return "right";
   return null;

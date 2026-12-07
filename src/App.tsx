@@ -194,6 +194,10 @@ export default function App() {
   const [dockSpacerPx, setDockSpacerPx] = useState(0);
   const [loadingSampleId, setLoadingSampleId] = useState<string | null>(null);
   const [echoSnap, setEchoSnap] = useState<EchoGhostSnapshot>(() => echoGhostEngine.snapshot());
+  const [fallingLightsLaunch, setFallingLightsLaunch] = useState<"practice" | "games" | null>(
+    null,
+  );
+  const [fallingLightsStartIndex, setFallingLightsStartIndex] = useState(0);
   const [balloonSnap, setBalloonSnap] = useState<BalloonPopSnapshot>(() =>
     balloonPopEngine.snapshot(),
   );
@@ -846,8 +850,29 @@ export default function App() {
     echoGhostRef.current.stop();
     balloonPopRef.current.stop();
     freePracticeRef.current.stop();
+    if (fallingLightsLaunch === "practice" && scoreRef.current) {
+      setFallingLightsLaunch(null);
+      navigateMode("practice");
+      return;
+    }
+    setFallingLightsLaunch(null);
     navigateMode("games");
-  }, [navigateMode]);
+  }, [fallingLightsLaunch, navigateMode]);
+
+  const enterFallingLightsFromPractice = useCallback(() => {
+    if (!scoreRef.current) return;
+    playerRef.current.stop({ emitEnded: false });
+    setListenTransport("idle");
+    setListenEventIndex(null);
+    clearListenHeard();
+    fallingLightsRef.current.stop();
+    echoGhostRef.current.stop();
+    balloonPopRef.current.stop();
+    freePracticeRef.current.stop();
+    setFallingLightsLaunch("practice");
+    setFallingLightsStartIndex(feedbackRef.current?.eventIndex ?? 0);
+    navigateMode("fallingLights");
+  }, [clearListenHeard, navigateMode]);
 
   const enterGame = useCallback(
     (game: GameId) => {
@@ -861,6 +886,12 @@ export default function App() {
       freePracticeRef.current.stop();
       setWriteScore(null);
       setWriteInitialXml(null);
+      if (game === "fallingLights") {
+        setFallingLightsLaunch("games");
+        setFallingLightsStartIndex(0);
+      } else {
+        setFallingLightsLaunch(null);
+      }
       navigateMode(game);
     },
     [clearListenHeard, navigateMode],
@@ -1144,6 +1175,10 @@ export default function App() {
   const keyStates = useMemo(() => {
     const map = new Map<number, KeyVisualState>();
     if (appMode === "fallingLights") {
+      if (fallingLightsLaunch === "practice" && score) {
+        for (const n of heard) map.set(n, "heard");
+        return map;
+      }
       map.set(FALLING_LEFT_MIDI, "expected");
       map.set(FALLING_RIGHT_MIDI, "expected");
       for (const n of heard) {
@@ -1212,6 +1247,8 @@ export default function App() {
     heard,
     listenActive,
     appMode,
+    fallingLightsLaunch,
+    score,
     echoSnap,
     balloonSnap,
     fpPlayMode,
@@ -1545,7 +1582,14 @@ export default function App() {
             onExit={exitFreePractice}
           />
         ) : appMode === "fallingLights" ? (
-          <FallingLightsGame engine={fallingLightsEngine} onExit={exitGame} />
+          <FallingLightsGame
+            engine={fallingLightsEngine}
+            onExit={exitGame}
+            score={fallingLightsLaunch === "practice" ? score : null}
+            hand={hand}
+            startEventIndex={fallingLightsStartIndex}
+            initialBpm={listenBpm}
+          />
         ) : appMode === "echoGhost" ? (
           <EchoGhostGame engine={echoGhostEngine} onExit={exitGame} />
         ) : appMode === "balloonPop" ? (
@@ -1691,16 +1735,25 @@ export default function App() {
                   Stop
                 </button>
               ) : null}
-              <button
-                type="button"
-                className="btn"
-                onClick={() => engineRef.current.reset()}
-                disabled={listenActive}
-                title="Restart practice from the beginning"
-              >
-                Restart
-              </button>
-            </div>
+                <button
+                  type="button"
+                  className="btn"
+                  onClick={() => engineRef.current.reset()}
+                  disabled={listenActive}
+                  title="Restart practice from the beginning"
+                >
+                  Restart
+                </button>
+                <button
+                  type="button"
+                  className="btn"
+                  onClick={enterFallingLightsFromPractice}
+                  disabled={listenActive}
+                  title="Play this score in Falling Lights (piano-roll)"
+                >
+                  Falling Lights
+                </button>
+              </div>
             {stuckHintActive && feedback && !feedback.done && !listenActive ? (
               <StuckHintPopover
                 expectedByStaff={feedback.expectedByStaff}
@@ -1746,7 +1799,9 @@ export default function App() {
                   ? "Free Practice (Guided) — play the lit next note; Demo walks the riff for you."
                   : "Free Practice — soft lights are scale tones; stronger lights are chord tones."
                 : appMode === "fallingLights"
-                  ? "Falling Lights — play C3 (left) and C5 (right) on the beat."
+                  ? fallingLightsLaunch === "practice" && score
+                    ? `Falling Lights — play ${score.title} on time (piano-roll).`
+                    : "Falling Lights — play C3 (left) and C5 (right) on the beat."
                   : appMode === "echoGhost"
                     ? "Echo Ghost — listen, then replay the pitches in order (C4–B4)."
                     : appMode === "balloonPop"

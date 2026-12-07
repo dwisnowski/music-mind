@@ -22,6 +22,7 @@ Accepted
 - Extends ADR 0001 without replacing Feedback; Listen and piano control keys remain available outside the game (controls still intercepted first when enabled).
 - On-screen keyboard can click home keys for practice without MIDI; click timing uses `performance.now()` (no MIDI timestamp).
 - Later games (Beat Dodger, Chord Crush, Sight-scroll) may reuse the clock / judgment / score helpers; they are out of scope for this decision. Echo Ghost is specified in [ADR 0008](0008-echo-ghost.md).
+- Score-driven / piano-roll Falling Lights from practice is specified in [ADR 0023](0023-score-driven-falling-lights.md).
 - Bundle size grows with the stage UI; keep game modules importable from a dedicated entry path if splitting becomes necessary.
 
 ## Code anchors
