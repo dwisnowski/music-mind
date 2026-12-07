@@ -33,4 +33,5 @@ Architecture decisions and project notes for Music Mind.
 - [0021 – Holiday curated collection](adr/0021-holiday-curated-collection.md) — Library Holiday disclosure; static remote MuseTrainer + Easy-Piano-Note-System Christmas `.mxl` list; NextScore left as manual Open file (CORS) (extends 0005 / 0007 / 0019)
 - [0022 – Client URL routes for app modes](adr/0022-url-mode-routes.md) — BrowserRouter pathnames for home / library / practice / write / free-practice / games (+ subgames); supersedes no-router choice in 0013
 - [0023 – Score-driven Falling Lights](adr/0023-score-driven-falling-lights.md) — Practice handoff to piano-roll Falling Lights from LoadedScore; generated C3/C5 mode kept for Games hub (extends 0006)
+- [0024 – Falling Lights bar stage](adr/0024-falling-lights-bar-stage.md) — Synthesia-style duration bars + in-canvas keyboard; visual-only duration (extends 0006 / 0023)
 

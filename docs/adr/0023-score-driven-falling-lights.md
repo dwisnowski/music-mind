@@ -23,6 +23,8 @@ Accepted
 - Dense library scores can produce long runs; no artificial beat cap in v1 (finish when all targets are judged).
 - Dock keyboard / MIDI note-ons already route into Falling Lights while active — score mode uses all pitches, not only home keys.
 - Cross-links: [ADR 0006](0006-timed-falling-lights.md), practice score load from [ADR 0001](0001-mvp-practice-architecture.md) / [ADR 0013](0013-home-and-library-pages.md).
+- Stage visuals (duration bars + in-canvas keyboard) are specified in [ADR 0024](0024-falling-lights-bar-stage.md).
+
 
 ## Code anchors
 

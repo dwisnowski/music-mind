@@ -1884,11 +1884,13 @@ export default function App() {
             </button>
           </div>
         </div>
-        <PianoKeyboard
-          states={keyStates}
-          onKeyClick={onPianoKeyClick}
-          controlsEnabled={pianoControlsEnabled && !writeActive && !freePracticeActive}
-        />
+        {appMode === "fallingLights" ? null : (
+          <PianoKeyboard
+            states={keyStates}
+            onKeyClick={onPianoKeyClick}
+            controlsEnabled={pianoControlsEnabled && !writeActive && !freePracticeActive}
+          />
+        )}
       </section>
       ) : null}
 

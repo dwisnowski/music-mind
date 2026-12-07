@@ -2,11 +2,16 @@ import type { Hand, LoadedScore } from "../../score/types";
 import { filterEventByHand } from "../../score/types";
 import type { GameLane } from "../types";
 
+/** Minimum bar height in quarter beats so short notes stay visible. */
+export const MIN_DISPLAY_DURATION = 0.12;
+
 /** One falling note derived from a MusicXML timeline event. */
 export interface ScorePatternNote {
   /** Beat index from the start of the playable section (after count-in). */
   beat: number;
   midi: number;
+  /** Visual bar length in quarter-note beats. */
+  duration: number;
   /** 0 = treble/RH, ≥1 = bass/LH — used for color / lane tint. */
   staffIndex: number;
   lane: GameLane;
@@ -44,6 +49,7 @@ export function buildScoreFallingPattern(
       notes.push({
         beat: filtered.timestamp - (t0 ?? 0),
         midi: n.midi,
+        duration: Math.max(MIN_DISPLAY_DURATION, n.duration || MIN_DISPLAY_DURATION),
         staffIndex: n.staffIndex,
         lane,
       });

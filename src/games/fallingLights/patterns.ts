@@ -6,7 +6,11 @@ export interface PatternNote {
   beat: number;
   lane: GameLane;
   midi: number;
+  /** Visual bar length in quarter-note beats. */
+  duration: number;
 }
+
+const GENERATED_DURATION = 0.5;
 
 /**
  * Short hand-authored-style grid: alternation, unison hits, and light syncopation.
@@ -20,6 +24,7 @@ export function buildFallingLightsPattern(beatCount = 32): PatternNote[] {
       beat,
       lane,
       midi: lane === "left" ? FALLING_LEFT_MIDI : FALLING_RIGHT_MIDI,
+      duration: GENERATED_DURATION,
     });
   };
 

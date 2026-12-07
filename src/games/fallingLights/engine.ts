@@ -25,9 +25,13 @@ export interface FallingTarget {
   lane: GameLane;
   midi: number;
   staffIndex: number;
+  /** Visual bar length in quarter-note beats. */
+  durationBeats: number;
   /** Absolute performance.now() when the target crosses the judgment line. */
   hitTimePerf: number;
   judged: boolean;
+  /** When the target was judged (for fade-out). */
+  judgedAtPerf?: number;
   result?: JudgmentGrade;
 }
 
@@ -129,20 +133,23 @@ export class FallingLightsEngine {
         lane: note.lane,
         midi: note.midi,
         staffIndex: note.staffIndex,
+        durationBeats: note.duration,
         hitTimePerf: playStartPerf + note.beat * msPerBeat,
         judged: false,
       }));
     } else {
       this.contentMode = "generated";
       this.title = null;
-      this.midiMin = FALLING_LEFT_MIDI;
-      this.midiMax = FALLING_RIGHT_MIDI;
+      // Zoom stage around home keys rather than the full 88.
+      this.midiMin = FALLING_LEFT_MIDI - 5;
+      this.midiMax = FALLING_RIGHT_MIDI + 5;
       const pattern = buildFallingLightsPattern(DEFAULT_PATTERN_BEATS);
       this.targets = pattern.map((note, i) => ({
         id: `t-${i}-${note.lane}-${note.beat}`,
         lane: note.lane,
         midi: note.midi,
         staffIndex: note.lane === "left" ? 1 : 0,
+        durationBeats: note.duration,
         hitTimePerf: playStartPerf + note.beat * msPerBeat,
         judged: false,
       }));
@@ -207,6 +214,7 @@ export class FallingLightsEngine {
   private applyHit(target: FallingTarget, grade: JudgmentGrade, atPerf: number): void {
     if (target.judged) return;
     target.judged = true;
+    target.judgedAtPerf = atPerf;
     target.result = grade;
     this.score.hits += 1;
     if (grade === "perfect") this.score.perfect += 1;
@@ -221,6 +229,7 @@ export class FallingLightsEngine {
   private applyMiss(target: FallingTarget, atPerf: number): void {
     if (target.judged) return;
     target.judged = true;
+    target.judgedAtPerf = atPerf;
     target.result = "miss";
     this.score.miss += 1;
     this.score.combo = 0;

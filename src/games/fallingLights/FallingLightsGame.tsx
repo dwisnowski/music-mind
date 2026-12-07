@@ -1,13 +1,25 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { midiToName } from "../../midi/types";
 import type { Hand, LoadedScore } from "../../score/types";
+import { GOOD_WINDOW_MS } from "../judgment";
 import { accuracyPercent } from "../types";
-import { DEFAULT_BPM } from "./constants";
+import {
+  DEFAULT_BPM,
+  FALL_BEATS,
+  FLASH_MS,
+  JUDGED_FADE_MS,
+} from "./constants";
 import {
   FallingLightsEngine,
   type FallingLightsSnapshot,
   type FallingTarget,
 } from "./engine";
+import {
+  hitTestKey,
+  layoutKeys,
+  visibleMidiRange,
+  type KeyLayout,
+} from "./keyLayout";
 import { buildScoreFallingPattern } from "./scorePattern";
 
 interface FallingLightsGameProps {
@@ -19,6 +31,22 @@ interface FallingLightsGameProps {
   startEventIndex?: number;
   initialBpm?: number;
 }
+
+interface Particle {
+  x: number;
+  y: number;
+  vx: number;
+  vy: number;
+  life: number;
+  maxLife: number;
+  size: number;
+  color: string;
+}
+
+const LH_TOP = "#1a5fd4";
+const LH_BOT = "#3aa0ff";
+const RH_TOP = "#c2189a";
+const RH_BOT = "#ff4fd8";
 
 export function FallingLightsGame({
   engine,
@@ -33,6 +61,11 @@ export function FallingLightsGame({
   const [startError, setStartError] = useState<string | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const snapRef = useRef(snap);
+  const layoutRef = useRef<KeyLayout | null>(null);
+  const keyboardTopRef = useRef(0);
+  const keyboardBottomRef = useRef(0);
+  const particlesRef = useRef<Particle[]>([]);
+  const lastFlashAtRef = useRef(0);
 
   const scorePattern = useMemo(() => {
     if (!score) return null;
@@ -66,74 +99,67 @@ export function FallingLightsGame({
         canvas.height = h;
       }
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-
       ctx.clearRect(0, 0, cssW, cssH);
 
-      // Atmosphere
-      const grad = ctx.createLinearGradient(0, 0, 0, cssH);
-      grad.addColorStop(0, "#0b1220");
-      grad.addColorStop(1, "#1a2438");
-      ctx.fillStyle = grad;
+      // Near-black stage
+      ctx.fillStyle = "#05070c";
       ctx.fillRect(0, 0, cssW, cssH);
 
-      const judgeY = cssH * 0.78;
-      const spawnY = cssH * 0.08;
-      const scoreMode = s.contentMode === "score";
+      const keyboardH = Math.min(110, Math.max(72, cssH * 0.18));
+      const judgeY = cssH - keyboardH;
+      const spawnY = cssH * 0.04;
+      keyboardTopRef.current = judgeY;
+      keyboardBottomRef.current = cssH;
 
-      if (!scoreMode) {
-        const laneX = { left: cssW * 0.32, right: cssW * 0.68 };
+      const { lo, hi } = visibleMidiRange(s.midiMin, s.midiMax, 2);
+      const x0 = cssW * 0.02;
+      const x1 = cssW * 0.98;
+      const layout = layoutKeys(lo, hi, x0, x1);
+      layoutRef.current = layout;
 
-        for (const lane of ["left", "right"] as const) {
-          ctx.strokeStyle = lane === "left" ? "rgba(79, 163, 255, 0.35)" : "rgba(255, 120, 160, 0.35)";
-          ctx.lineWidth = 2;
-          ctx.beginPath();
-          ctx.moveTo(laneX[lane], spawnY);
-          ctx.lineTo(laneX[lane], judgeY + 24);
-          ctx.stroke();
-        }
+      const pxPerBeat = (judgeY - spawnY) / FALL_BEATS;
+      const now = performance.now();
 
-        drawJudgmentLine(ctx, cssW, judgeY);
-
-        const now = performance.now();
-        if (s.phase === "countdown" || s.phase === "playing") {
-          for (const t of s.targets) {
-            drawTarget(ctx, t, s, now, (_midi, lane) => laneX[lane], spawnY, judgeY, false);
-          }
-        }
-
-        drawFlash(ctx, s, now, (_midi, lane) => laneX[lane], judgeY);
-      } else {
-        const pad = 3;
-        const lo = Math.max(0, s.midiMin - pad);
-        const hi = Math.min(127, s.midiMax + pad);
-        const span = Math.max(1, hi - lo);
-        const leftPad = cssW * 0.06;
-        const rightPad = cssW * 0.06;
-        const usable = cssW - leftPad - rightPad;
-        const xForMidi = (midi: number) => leftPad + ((midi - lo) / span) * usable;
-
-        // Soft pitch guides every octave C
-        ctx.strokeStyle = "rgba(255,255,255,0.06)";
-        ctx.lineWidth = 1;
-        for (let m = Math.ceil(lo / 12) * 12; m <= hi; m += 12) {
-          const x = xForMidi(m);
-          ctx.beginPath();
-          ctx.moveTo(x, spawnY);
-          ctx.lineTo(x, judgeY + 16);
-          ctx.stroke();
-        }
-
-        drawJudgmentLine(ctx, cssW, judgeY);
-
-        const now = performance.now();
-        if (s.phase === "countdown" || s.phase === "playing") {
-          for (const t of s.targets) {
-            drawTarget(ctx, t, s, now, (midi) => xForMidi(midi), spawnY, judgeY, true);
-          }
-        }
-
-        drawFlash(ctx, s, now, (midi) => xForMidi(midi), judgeY);
+      // Spawn particles when a new flash arrives
+      if (s.lastFlash && s.lastFlash.atPerf !== lastFlashAtRef.current) {
+        lastFlashAtRef.current = s.lastFlash.atPerf;
+        spawnParticles(particlesRef.current, s, layout, judgeY);
       }
+
+      // Lane guides (white key centers)
+      ctx.strokeStyle = "rgba(255,255,255,0.05)";
+      ctx.lineWidth = 1;
+      for (const k of layout.whites) {
+        const cx = k.x + k.w / 2;
+        ctx.beginPath();
+        ctx.moveTo(cx, spawnY);
+        ctx.lineTo(cx, judgeY);
+        ctx.stroke();
+      }
+
+      // Lit keys from upcoming / in-window / flash
+      const lit = collectLitKeys(s, now);
+
+      // Bars (whites then blacks by sorting midi with blacks after whites of same area — draw all sorted by isBlack)
+      const sorted = [...s.targets].sort((a, b) => {
+        const aBlack = (a.midi % 12 + 12) % 12;
+        const bBlack = (b.midi % 12 + 12) % 12;
+        const aIsBlack = ![0, 2, 4, 5, 7, 9, 11].includes(aBlack);
+        const bIsBlack = ![0, 2, 4, 5, 7, 9, 11].includes(bBlack);
+        if (aIsBlack !== bIsBlack) return aIsBlack ? 1 : -1;
+        return a.midi - b.midi;
+      });
+
+      if (s.phase === "countdown" || s.phase === "playing" || s.phase === "finished") {
+        for (const t of sorted) {
+          drawBar(ctx, t, s, now, layout, spawnY, judgeY, pxPerBeat);
+        }
+      }
+
+      drawKeyboard(ctx, layout, judgeY, cssH, lit, s, now);
+      drawJudgmentLine(ctx, cssW, judgeY);
+      updateAndDrawParticles(ctx, particlesRef.current, now);
+      drawGradeText(ctx, s, now, layout, judgeY);
 
       raf = requestAnimationFrame(draw);
     };
@@ -141,6 +167,25 @@ export function FallingLightsGame({
     raf = requestAnimationFrame(draw);
     return () => cancelAnimationFrame(raf);
   }, []);
+
+  useEffect(() => {
+    const canvas = canvasRef.current;
+    if (!canvas) return;
+
+    const onPointer = (e: PointerEvent) => {
+      const rect = canvas.getBoundingClientRect();
+      const x = e.clientX - rect.left;
+      const y = e.clientY - rect.top;
+      const layout = layoutRef.current;
+      if (!layout) return;
+      const midi = hitTestKey(x, y, layout, keyboardTopRef.current, keyboardBottomRef.current);
+      if (midi == null) return;
+      engine.noteOn(midi);
+    };
+
+    canvas.addEventListener("pointerdown", onPointer);
+    return () => canvas.removeEventListener("pointerdown", onPointer);
+  }, [engine]);
 
   const leftName = useMemo(() => midiToName(snap.homeKeys.left), [snap.homeKeys.left]);
   const rightName = useMemo(() => midiToName(snap.homeKeys.right), [snap.homeKeys.right]);
@@ -152,6 +197,8 @@ export function FallingLightsGame({
 
   const onStart = () => {
     setStartError(null);
+    particlesRef.current = [];
+    lastFlashAtRef.current = 0;
     if (score) {
       const built = scorePattern ?? buildScoreFallingPattern(score, hand, startEventIndex);
       if (built.notes.length === 0) {
@@ -177,12 +224,12 @@ export function FallingLightsGame({
           <p>
             {scoreDriven ? (
               <>
-                Play <strong>{displayTitle}</strong> — hit each falling note on time.
+                Play <strong>{displayTitle}</strong> — hit each falling bar as it reaches the keys.
               </>
             ) : (
               <>
                 Hit <strong className="lane-left">{leftName}</strong> (left) and{" "}
-                <strong className="lane-right">{rightName}</strong> (right) as orbs cross the line.
+                <strong className="lane-right">{rightName}</strong> (right) as bars reach the keys.
               </>
             )}
           </p>
@@ -227,8 +274,8 @@ export function FallingLightsGame({
               {startError
                 ? startError
                 : scoreDriven
-                  ? "Connect MIDI (or tap the on-screen keys), then Start."
-                  : "Connect MIDI (or tap C3 / C5 on the keyboard), then Start."}
+                  ? "Connect MIDI (or tap the on-screen keys), then Start — bars fall onto the keys."
+                  : "Connect MIDI (or tap C3 / C5), then Start — bars fall onto the keys."}
             </p>
           </div>
         ) : null}
@@ -262,85 +309,296 @@ export function FallingLightsGame({
   );
 }
 
-function drawJudgmentLine(ctx: CanvasRenderingContext2D, cssW: number, judgeY: number) {
-  ctx.strokeStyle = "rgba(255, 236, 180, 0.85)";
-  ctx.lineWidth = 3;
-  ctx.beginPath();
-  ctx.moveTo(cssW * 0.12, judgeY);
-  ctx.lineTo(cssW * 0.88, judgeY);
-  ctx.stroke();
-
-  ctx.fillStyle = "rgba(255, 236, 180, 0.7)";
-  ctx.font = "600 12px DM Sans, sans-serif";
-  ctx.fillText("HIT", cssW * 0.12, judgeY - 8);
+function isBass(t: { staffIndex: number; lane: FallingTarget["lane"] }): boolean {
+  return t.staffIndex >= 1 || t.lane === "left";
 }
 
-function drawFlash(
+function handColors(bass: boolean): { top: string; bot: string } {
+  return bass ? { top: LH_TOP, bot: LH_BOT } : { top: RH_TOP, bot: RH_BOT };
+}
+
+function collectLitKeys(s: FallingLightsSnapshot, now: number): Map<number, "upcoming" | "flash"> {
+  const lit = new Map<number, "upcoming" | "flash">();
+  if (s.lastFlash && now - s.lastFlash.atPerf < FLASH_MS) {
+    lit.set(s.lastFlash.midi, "flash");
+  }
+  for (const t of s.targets) {
+    if (t.judged) continue;
+    const delta = now - t.hitTimePerf;
+    if (delta >= -GOOD_WINDOW_MS * 2 && delta <= GOOD_WINDOW_MS) {
+      if (!lit.has(t.midi)) lit.set(t.midi, "upcoming");
+    }
+  }
+  return lit;
+}
+
+function roundedRect(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  w: number,
+  h: number,
+  r: number,
+) {
+  const radius = Math.min(r, w / 2, Math.abs(h) / 2);
+  const top = h >= 0 ? y : y + h;
+  const height = Math.abs(h);
+  ctx.beginPath();
+  ctx.moveTo(x + radius, top);
+  ctx.arcTo(x + w, top, x + w, top + height, radius);
+  ctx.arcTo(x + w, top + height, x, top + height, radius);
+  ctx.arcTo(x, top + height, x, top, radius);
+  ctx.arcTo(x, top, x + w, top, radius);
+  ctx.closePath();
+}
+
+function drawBar(
+  ctx: CanvasRenderingContext2D,
+  t: FallingTarget,
+  s: FallingLightsSnapshot,
+  now: number,
+  layout: KeyLayout,
+  spawnY: number,
+  judgeY: number,
+  pxPerBeat: number,
+) {
+  const geom = layout.keys.get(t.midi);
+  if (!geom) return;
+
+  let alpha = 1;
+  if (t.judged) {
+    const judgedAt = t.judgedAtPerf ?? now;
+    const age = now - judgedAt;
+    if (age >= JUDGED_FADE_MS) return;
+    alpha = 1 - age / JUDGED_FADE_MS;
+  }
+
+  const yBottom = judgeY - ((t.hitTimePerf - now) / s.msPerBeat) * pxPerBeat;
+  const barH = Math.max(8, t.durationBeats * pxPerBeat);
+  const yTop = yBottom - barH;
+
+  if (yBottom < spawnY - 40 || yTop > judgeY + 8) return;
+
+  const scale = geom.isBlack ? 0.88 : 0.92;
+  const w = geom.w * scale;
+  const x = geom.x + (geom.w - w) / 2;
+  const bass = isBass(t);
+  const colors = handColors(bass);
+
+  ctx.save();
+  ctx.globalAlpha = alpha;
+
+  if (t.judged && t.result === "miss") {
+    ctx.shadowColor = "rgba(120,120,120,0.5)";
+    ctx.shadowBlur = 10;
+    ctx.fillStyle = "#6a6a6a";
+  } else {
+    ctx.shadowColor = colors.bot;
+    ctx.shadowBlur = 18;
+    const grad = ctx.createLinearGradient(x, yTop, x, yBottom);
+    grad.addColorStop(0, colors.top);
+    grad.addColorStop(1, colors.bot);
+    ctx.fillStyle = grad;
+  }
+
+  roundedRect(ctx, x, yTop, w, barH, Math.min(6, w / 2));
+  ctx.fill();
+
+  ctx.shadowBlur = 0;
+  ctx.strokeStyle = "rgba(255,255,255,0.35)";
+  ctx.lineWidth = 1;
+  roundedRect(ctx, x, yTop, w, barH, Math.min(6, w / 2));
+  ctx.stroke();
+
+  if (barH >= 28 && w >= 14 && !(t.judged && t.result === "miss")) {
+    ctx.fillStyle = "rgba(255,255,255,0.95)";
+    ctx.font = `700 ${Math.min(13, Math.max(9, w * 0.55))}px DM Sans, sans-serif`;
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    ctx.fillText(midiToName(t.midi), x + w / 2, yBottom - barH * 0.28);
+    ctx.textAlign = "left";
+    ctx.textBaseline = "alphabetic";
+  }
+
+  ctx.restore();
+}
+
+function drawKeyboard(
+  ctx: CanvasRenderingContext2D,
+  layout: KeyLayout,
+  judgeY: number,
+  cssH: number,
+  lit: Map<number, "upcoming" | "flash">,
+  s: FallingLightsSnapshot,
+  now: number,
+) {
+  const keyboardH = cssH - judgeY;
+  const blackH = keyboardH * 0.6;
+
+  for (const k of layout.whites) {
+    const state = lit.get(k.midi);
+    let fill = "#c8c4bc";
+    if (state === "flash") {
+      const bass = s.lastFlash?.midi === k.midi
+        ? (s.targets.find((t) => t.midi === k.midi)?.staffIndex ?? 0) >= 1
+        : false;
+      fill = bass ? LH_BOT : RH_BOT;
+    } else if (state === "upcoming") {
+      fill = "#e8e4dc";
+    } else {
+      fill = "#f2f0ea";
+    }
+    ctx.fillStyle = fill;
+    ctx.fillRect(k.x + 0.5, judgeY, k.w - 1, keyboardH);
+    ctx.strokeStyle = "rgba(0,0,0,0.2)";
+    ctx.lineWidth = 1;
+    ctx.strokeRect(k.x + 0.5, judgeY, k.w - 1, keyboardH);
+
+    if (state === "upcoming") {
+      const t = s.targets.find((x) => !x.judged && x.midi === k.midi);
+      const bass = t ? isBass(t) : false;
+      const c = handColors(bass).bot;
+      ctx.fillStyle = c;
+      ctx.globalAlpha = 0.35;
+      ctx.fillRect(k.x + 0.5, judgeY, k.w - 1, keyboardH);
+      ctx.globalAlpha = 1;
+    }
+    if (state === "flash") {
+      ctx.strokeStyle = "rgba(255,255,255,0.9)";
+      ctx.lineWidth = 2;
+      ctx.strokeRect(k.x + 1, judgeY + 1, k.w - 2, keyboardH - 2);
+    }
+  }
+
+  for (const k of layout.blacks) {
+    const state = lit.get(k.midi);
+    let fill = "#0d0d0d";
+    if (state === "flash") {
+      const t = s.targets.find((x) => x.midi === k.midi);
+      fill = t && isBass(t) ? LH_BOT : RH_BOT;
+    } else if (state === "upcoming") {
+      fill = "#2a2a2a";
+    } else {
+      fill = "#1a1a1a";
+    }
+    ctx.fillStyle = fill;
+    ctx.fillRect(k.x, judgeY, k.w, blackH);
+    ctx.strokeStyle = "rgba(255,255,255,0.12)";
+    ctx.lineWidth = 1;
+    ctx.strokeRect(k.x, judgeY, k.w, blackH);
+
+    if (state === "upcoming") {
+      const t = s.targets.find((x) => !x.judged && x.midi === k.midi);
+      const bass = t ? isBass(t) : false;
+      ctx.fillStyle = handColors(bass).bot;
+      ctx.globalAlpha = 0.4;
+      ctx.fillRect(k.x, judgeY, k.w, blackH);
+      ctx.globalAlpha = 1;
+    }
+    if (state === "flash") {
+      ctx.strokeStyle = "rgba(255,255,255,0.85)";
+      ctx.lineWidth = 1.5;
+      ctx.strokeRect(k.x + 0.5, judgeY + 0.5, k.w - 1, blackH - 1);
+    }
+  }
+
+  // Silence unused now for flash age (handled via lit)
+  void now;
+}
+
+function drawJudgmentLine(ctx: CanvasRenderingContext2D, cssW: number, judgeY: number) {
+  ctx.save();
+  ctx.shadowColor = "rgba(255, 120, 200, 0.85)";
+  ctx.shadowBlur = 12;
+  ctx.strokeStyle = "rgba(255, 200, 120, 0.95)";
+  ctx.lineWidth = 2.5;
+  ctx.beginPath();
+  ctx.moveTo(cssW * 0.02, judgeY);
+  ctx.lineTo(cssW * 0.98, judgeY);
+  ctx.stroke();
+  ctx.restore();
+}
+
+function spawnParticles(
+  particles: Particle[],
+  s: FallingLightsSnapshot,
+  layout: KeyLayout,
+  judgeY: number,
+) {
+  if (!s.lastFlash) return;
+  const grade = s.lastFlash.grade;
+  if (grade === "miss") return;
+
+  const geom = layout.keys.get(s.lastFlash.midi);
+  if (!geom) return;
+  const cx = geom.x + geom.w / 2;
+  const t = s.targets.find((x) => x.midi === s.lastFlash!.midi);
+  const bass = t ? isBass(t) : s.lastFlash.lane === "left";
+  const color =
+    grade === "perfect" ? "#7dffb0" : grade === "good" ? "#ffe08a" : handColors(bass).bot;
+  const count = grade === "perfect" ? 16 : 12;
+  for (let i = 0; i < count; i++) {
+    particles.push({
+      x: cx + (Math.random() - 0.5) * geom.w * 0.6,
+      y: judgeY,
+      vx: (Math.random() - 0.5) * 2.4,
+      vy: -1.5 - Math.random() * 3.2,
+      life: 0,
+      maxLife: 220 + Math.random() * 100,
+      size: 1.5 + Math.random() * 1.5,
+      color,
+    });
+  }
+}
+
+function updateAndDrawParticles(ctx: CanvasRenderingContext2D, particles: Particle[], now: number) {
+  // `now` unused — particles advance per frame
+  void now;
+  for (let i = particles.length - 1; i >= 0; i--) {
+    const p = particles[i];
+    p.life += 16.7;
+    p.x += p.vx;
+    p.y += p.vy;
+    p.vy += 0.08;
+    if (p.life >= p.maxLife) {
+      particles.splice(i, 1);
+      continue;
+    }
+    const a = 1 - p.life / p.maxLife;
+    ctx.globalAlpha = a;
+    ctx.fillStyle = p.color;
+    ctx.beginPath();
+    ctx.arc(p.x, p.y, p.size, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.globalAlpha = 1;
+  }
+}
+
+function drawGradeText(
   ctx: CanvasRenderingContext2D,
   s: FallingLightsSnapshot,
   now: number,
-  xFor: (midi: number, lane: FallingTarget["lane"]) => number,
+  layout: KeyLayout,
   judgeY: number,
 ) {
-  if (!s.lastFlash || now - s.lastFlash.atPerf >= 280) return;
-  const x = xFor(s.lastFlash.midi, s.lastFlash.lane);
+  if (!s.lastFlash || now - s.lastFlash.atPerf >= FLASH_MS) return;
+  const geom = layout.keys.get(s.lastFlash.midi);
+  if (!geom) return;
+  const x = geom.x + geom.w / 2;
+  const age = now - s.lastFlash.atPerf;
+  const a = 1 - age / FLASH_MS;
   const color =
     s.lastFlash.grade === "perfect"
       ? "#7dffb0"
       : s.lastFlash.grade === "good"
         ? "#ffe08a"
         : "#ff7a7a";
+  ctx.save();
+  ctx.globalAlpha = a;
   ctx.fillStyle = color;
-  ctx.globalAlpha = 1 - (now - s.lastFlash.atPerf) / 280;
-  ctx.beginPath();
-  ctx.arc(x, judgeY, 28, 0, Math.PI * 2);
-  ctx.fill();
-  ctx.globalAlpha = 1;
   ctx.font = "700 14px DM Sans, sans-serif";
   ctx.textAlign = "center";
-  ctx.fillText(s.lastFlash.grade.toUpperCase(), x, judgeY - 36);
+  ctx.fillText(s.lastFlash.grade.toUpperCase(), x, judgeY - 18);
   ctx.textAlign = "left";
-}
-
-function drawTarget(
-  ctx: CanvasRenderingContext2D,
-  t: FallingTarget,
-  s: FallingLightsSnapshot,
-  now: number,
-  xFor: (midi: number, lane: FallingTarget["lane"]) => number,
-  spawnY: number,
-  judgeY: number,
-  labelNotes: boolean,
-) {
-  if (t.judged) return;
-
-  const travel = s.fallDurationMs;
-  const progress = 1 - (t.hitTimePerf - now) / travel;
-  if (progress < -0.05 || progress > 1.35) return;
-
-  const y = spawnY + (judgeY - spawnY) * Math.min(1.15, Math.max(-0.05, progress));
-  const x = xFor(t.midi, t.lane);
-  const color = t.staffIndex >= 1 || t.lane === "left" ? "#4fa3ff" : "#ff78a0";
-
-  ctx.save();
-  ctx.shadowColor = color;
-  ctx.shadowBlur = 18;
-  ctx.fillStyle = color;
-  ctx.beginPath();
-  ctx.arc(x, y, labelNotes ? 16 : 14, 0, Math.PI * 2);
-  ctx.fill();
   ctx.restore();
-
-  ctx.fillStyle = "rgba(255,255,255,0.9)";
-  ctx.beginPath();
-  ctx.arc(x - 4, y - 4, 4, 0, Math.PI * 2);
-  ctx.fill();
-
-  if (labelNotes) {
-    ctx.fillStyle = "rgba(255,255,255,0.95)";
-    ctx.font = "700 11px DM Sans, sans-serif";
-    ctx.textAlign = "center";
-    ctx.fillText(midiToName(t.midi), x, y + 4);
-    ctx.textAlign = "left";
-  }
 }

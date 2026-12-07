@@ -8,6 +8,7 @@ export type {
 export { FallingLightsGame } from "./FallingLightsGame";
 export { buildScoreFallingPattern } from "./scorePattern";
 export type { ScorePatternNote, ScorePatternResult } from "./scorePattern";
+export { layoutKeys, hitTestKey, visibleMidiRange } from "./keyLayout";
 export {
   FALLING_LEFT_MIDI,
   FALLING_RIGHT_MIDI,
