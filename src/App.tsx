@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Link, useLocation, useNavigate } from "react-router-dom";
 import {
   createBestMidiAdapter,
   detectPianoFamily,
@@ -83,22 +84,12 @@ import {
   listUserRiffs,
   type UserRiff,
 } from "./theory/userRiffStore";
+import { modeToPath, pathToMode, PATHS, type AppMode } from "./routing/paths";
 
 const DOCK_PIN_KEY = "music-mind-dock-pinned";
 const PIANO_CONTROLS_KEY = "mm.pianoControls";
 const PIANO_CLICK_SOUND_KEY = "mm.pianoClickSound";
 const LISTEN_MIDI_SOUND_KEY = "mm.listenMidiSound";
-
-type AppMode =
-  | "home"
-  | "library"
-  | "games"
-  | "practice"
-  | "write"
-  | "freePractice"
-  | "fallingLights"
-  | "echoGhost"
-  | "balloonPop";
 
 function loadPianoControlsEnabled(): boolean {
   try {
@@ -127,6 +118,11 @@ function loadListenMidiSound(): boolean {
 }
 
 export default function App() {
+  const location = useLocation();
+  const navigate = useNavigate();
+  const appMode = pathToMode(location.pathname) ?? "home";
+  const prevModeRef = useRef<AppMode>(appMode);
+
   const engineRef = useRef(new FeedbackEngine());
   const [fallingLightsEngine] = useState(() => new FallingLightsEngine());
   const fallingLightsRef = useRef(fallingLightsEngine);
@@ -153,7 +149,7 @@ export default function App() {
   const listenMidiSoundRef = useRef(loadListenMidiSound());
   const controlKeysRef = useRef(new ControlKeyHandler());
   const dispatchControlRef = useRef<(action: ControlAction) => void>(() => {});
-  const appModeRef = useRef<AppMode>("home");
+  const appModeRef = useRef<AppMode>(appMode);
   const scoreRef = useRef<LoadedScore | null>(null);
   const writeScoreRef = useRef<LoadedScore | null>(null);
   const writeNoteSinkRef = useRef<{
@@ -197,7 +193,6 @@ export default function App() {
   const [pianoControlsHelpOpen, setPianoControlsHelpOpen] = useState(false);
   const [dockSpacerPx, setDockSpacerPx] = useState(0);
   const [loadingSampleId, setLoadingSampleId] = useState<string | null>(null);
-  const [appMode, setAppMode] = useState<AppMode>("home");
   const [echoSnap, setEchoSnap] = useState<EchoGhostSnapshot>(() => echoGhostEngine.snapshot());
   const [balloonSnap, setBalloonSnap] = useState<BalloonPopSnapshot>(() =>
     balloonPopEngine.snapshot(),
@@ -229,9 +224,60 @@ export default function App() {
     appMode === "fallingLights" || appMode === "echoGhost" || appMode === "balloonPop";
   const gamesSegmentActive = gamesHubActive || gameActive;
 
+  const navigateMode = useCallback(
+    (mode: AppMode) => {
+      navigate(modeToPath(mode));
+    },
+    [navigate],
+  );
+
   const returnAfterMode = useCallback(() => {
-    setAppMode(scoreRef.current ? "practice" : "home");
-  }, []);
+    navigateMode(scoreRef.current ? "practice" : "home");
+  }, [navigateMode]);
+
+  // Unknown paths → home; /practice without a loaded score → library.
+  useEffect(() => {
+    const mode = pathToMode(location.pathname);
+    if (mode === null) {
+      navigate(PATHS.home, { replace: true });
+      return;
+    }
+    if (mode === "practice" && !score) {
+      navigate(PATHS.library, { replace: true });
+    }
+  }, [location.pathname, navigate, score]);
+
+  // Location-driven mode changes (incl. back/forward): stop transient playback.
+  useEffect(() => {
+    const prev = prevModeRef.current;
+    if (prev === appMode) return;
+    prevModeRef.current = appMode;
+
+    playerRef.current.stop({ emitEnded: false });
+    setListenTransport("idle");
+    setListenEventIndex(null);
+    fallingLightsRef.current.stop();
+    echoGhostRef.current.stop();
+    balloonPopRef.current.stop();
+    freePracticeRef.current.stop();
+    heardRef.current.clear();
+    setHeard(new Set());
+    lightsRef.current.clear();
+    midiNoteOutRef.current.allNotesOff(adapterRef.current);
+
+    if (appMode === "home" || appMode === "library") {
+      engineRef.current.unload();
+      setScore(null);
+      setWriteScore(null);
+      setWriteInitialXml(null);
+      return;
+    }
+
+    if (prev === "write" && appMode !== "write") {
+      setWriteScore(null);
+      setWriteInitialXml(null);
+    }
+  }, [appMode]);
 
   useEffect(() => {
     scoreRef.current = score;
@@ -800,8 +846,8 @@ export default function App() {
     echoGhostRef.current.stop();
     balloonPopRef.current.stop();
     freePracticeRef.current.stop();
-    setAppMode("games");
-  }, []);
+    navigateMode("games");
+  }, [navigateMode]);
 
   const enterGame = useCallback(
     (game: GameId) => {
@@ -815,9 +861,9 @@ export default function App() {
       freePracticeRef.current.stop();
       setWriteScore(null);
       setWriteInitialXml(null);
-      setAppMode(game);
+      navigateMode(game);
     },
-    [clearListenHeard],
+    [clearListenHeard, navigateMode],
   );
 
   const goGames = useCallback(() => {
@@ -831,8 +877,8 @@ export default function App() {
     freePracticeRef.current.stop();
     setWriteScore(null);
     setWriteInitialXml(null);
-    setAppMode("games");
-  }, [clearListenHeard]);
+    navigateMode("games");
+  }, [clearListenHeard, navigateMode]);
 
   const enterWrite = useCallback(
     (opts?: { xml?: string; title?: string }) => {
@@ -847,9 +893,9 @@ export default function App() {
       setWriteInitialXml(opts?.xml ?? scoreRef.current?.xml ?? null);
       setWriteInitialTitle(opts?.title ?? scoreRef.current?.title);
       setWriteScore(null);
-      setAppMode("write");
+      navigateMode("write");
     },
-    [clearListenHeard],
+    [clearListenHeard, navigateMode],
   );
 
   const enterFreePractice = useCallback(() => {
@@ -863,8 +909,8 @@ export default function App() {
     freePracticeRef.current.clear();
     setWriteScore(null);
     setWriteInitialXml(null);
-    setAppMode("freePractice");
-  }, [clearListenHeard]);
+    navigateMode("freePractice");
+  }, [clearListenHeard, navigateMode]);
 
   const exitFreePractice = useCallback(() => {
     freePracticeRef.current.stop();
@@ -982,57 +1028,59 @@ export default function App() {
     returnAfterMode();
   }, [clearListenHeard, returnAfterMode]);
 
-  const clearToSurface = useCallback((mode: "home" | "library") => {
-    fallingLightsRef.current.stop();
-    echoGhostRef.current.stop();
-    balloonPopRef.current.stop();
-    freePracticeRef.current.stop();
-    setAppMode(mode);
-    playerRef.current.stop({ emitEnded: false });
-    setListenTransport("idle");
-    setListenEventIndex(null);
-    heardRef.current.clear();
-    setHeard(new Set());
-    lightsRef.current.clear();
-    midiNoteOutRef.current.allNotesOff(adapterRef.current);
-    engineRef.current.unload();
-    setScore(null);
-    setWriteScore(null);
-    setWriteInitialXml(null);
-  }, []);
-
-  const goHome = useCallback(() => {
-    clearToSurface("home");
-  }, [clearToSurface]);
+  const clearToSurface = useCallback(
+    (mode: "home" | "library") => {
+      fallingLightsRef.current.stop();
+      echoGhostRef.current.stop();
+      balloonPopRef.current.stop();
+      freePracticeRef.current.stop();
+      playerRef.current.stop({ emitEnded: false });
+      setListenTransport("idle");
+      setListenEventIndex(null);
+      heardRef.current.clear();
+      setHeard(new Set());
+      lightsRef.current.clear();
+      midiNoteOutRef.current.allNotesOff(adapterRef.current);
+      engineRef.current.unload();
+      setScore(null);
+      setWriteScore(null);
+      setWriteInitialXml(null);
+      navigateMode(mode);
+    },
+    [navigateMode],
+  );
 
   const goLibrary = useCallback(() => {
     clearToSurface("library");
   }, [clearToSurface]);
 
-  const onLoadFile = useCallback(async (file: File | null): Promise<boolean> => {
-    if (!file) return false;
-    try {
-      setMidiError(null);
-      playerRef.current.stop({ emitEnded: false });
-      setListenTransport("idle");
-      setListenEventIndex(null);
-      lightsRef.current.clear();
-      midiNoteOutRef.current.allNotesOff(adapterRef.current);
-      const xml = await readScoreFile(file);
-      const loaded = parseMusicXmlTimeline(xml, file.name);
-      if (loaded.events.length === 0) {
-        throw new Error("No playable notes found in this score.");
+  const onLoadFile = useCallback(
+    async (file: File | null): Promise<boolean> => {
+      if (!file) return false;
+      try {
+        setMidiError(null);
+        playerRef.current.stop({ emitEnded: false });
+        setListenTransport("idle");
+        setListenEventIndex(null);
+        lightsRef.current.clear();
+        midiNoteOutRef.current.allNotesOff(adapterRef.current);
+        const xml = await readScoreFile(file);
+        const loaded = parseMusicXmlTimeline(xml, file.name);
+        if (loaded.events.length === 0) {
+          throw new Error("No playable notes found in this score.");
+        }
+        setScore(loaded);
+        engineRef.current.load(loaded, hand);
+        navigateMode("practice");
+        setSettingsOpen(false);
+        return true;
+      } catch (err) {
+        setMidiError(err instanceof Error ? err.message : String(err));
+        return false;
       }
-      setScore(loaded);
-      engineRef.current.load(loaded, hand);
-      setAppMode("practice");
-      setSettingsOpen(false);
-      return true;
-    } catch (err) {
-      setMidiError(err instanceof Error ? err.message : String(err));
-      return false;
-    }
-  }, [hand]);
+    },
+    [hand, navigateMode],
+  );
 
   const onPrivateSignIn = useCallback(() => {
     beginPrivateAccessSignIn();
@@ -1297,15 +1345,14 @@ export default function App() {
           <img src="/wild-idea-zone.svg" alt="Wild Idea Zone" width="28" height="28" />
         </a>
         <h1 className="brand">
-          <button
-            type="button"
+          <Link
+            to={PATHS.home}
             className="brand-home"
-            onClick={goHome}
             title="Music Mind home"
             aria-label="Music Mind — home"
           >
             Music Mind
-          </button>
+          </Link>
         </h1>
         <button
           type="button"
@@ -1325,26 +1372,20 @@ export default function App() {
         </button>
         <div className="topbar-actions">
           <div className="mode-group" role="group" aria-label="Modes">
-            <button
-              type="button"
+            <Link
+              to={PATHS.library}
               className={`btn mode-seg${libraryActive ? " primary" : ""}`}
-              onClick={() => {
-                if (!libraryActive) goLibrary();
-              }}
               title="Browse scores"
             >
               Library
-            </button>
-            <button
-              type="button"
+            </Link>
+            <Link
+              to={PATHS.games}
               className={`btn mode-seg${gamesSegmentActive ? " primary" : ""}`}
-              onClick={() => {
-                if (!gamesHubActive) goGames();
-              }}
               title="Browse mini-games"
             >
               Games
-            </button>
+            </Link>
             <button
               type="button"
               className={`btn mode-seg${freePracticeActive ? " primary" : ""}`}
